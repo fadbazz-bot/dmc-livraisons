@@ -26,6 +26,7 @@ const ROLES: { value: Role; label: string; description: string }[] = [
   { value: "chef_poste",   label: "Chef de poste", description: "Poste de garde — connexion par PIN" },
   { value: "agent_showroom", label: "Agent showroom", description: "Autorise l'entrée client au showroom — connexion par PIN" },
   { value: "coordinateur", label: "Coordinateur", description: "Coordonne les sites : aide les agents, corrige leurs erreurs (annuler une validation, rattacher une plaque…), décide sur les non-conformités et valide les justificatifs. Sans droits admin." },
+  { value: "chauffeur",    label: "Chauffeur",     description: "Chauffeur DMC — téléphone / tablette, suivi GPS et preuves de livraison — connexion par PIN" },
   { value: "chef_flotte",  label: "Chef Flotte",   description: "Gère les chauffeurs et la flotte interne (vue Flotte interne uniquement)" },
 ];
 
@@ -226,7 +227,7 @@ function UserRow({
       <td className="px-4 py-3 text-slate-600">{user.site || "—"}</td>
       <td className="px-4 py-3 text-slate-600">{user.zone || "—"}</td>
       <td className="px-4 py-3">
-        {(user.role === "chef_poste" || user.role === "agent_showroom") && user.pin ? (
+        {(user.role === "chef_poste" || user.role === "agent_showroom" || user.role === "chauffeur") && user.pin ? (
           <span className="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded tracking-[0.2em]">
             {user.pin}
           </span>
@@ -447,7 +448,7 @@ function UserFormModal({
         </div>
 
         {/* Champs conditionnels selon le rôle */}
-        {(role === "responsable" || role === "chef_poste" || role === "agent_showroom" || role === "coordinateur") && (
+        {(role === "responsable" || role === "chef_poste" || role === "agent_showroom" || role === "coordinateur" || role === "chauffeur") && (
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="site" className="label">Site</label>
@@ -482,7 +483,7 @@ function UserFormModal({
           </div>
         )}
 
-        {(role === "chef_poste" || role === "agent_showroom") && (
+        {(role === "chef_poste" || role === "agent_showroom" || role === "chauffeur") && (
           <div>
             <label htmlFor="pin" className="label">Code PIN (4-6 chiffres)</label>
             <input
@@ -500,7 +501,9 @@ function UserFormModal({
             <p className="text-xs text-slate-500 mt-1">
               {role === "agent_showroom"
                 ? "Communique ce PIN à l'agent showroom — il s'en sert pour se connecter."
-                : "Communique ce PIN au chef de poste — il s'en sert pour se connecter."}
+                : role === "chauffeur"
+                  ? "Le chauffeur se connecte avec son site et ce PIN. Rattache ensuite ce compte au chauffeur dans Flotte interne › Référentiels."
+                  : "Communique ce PIN au chef de poste — il s'en sert pour se connecter."}
             </p>
           </div>
         )}

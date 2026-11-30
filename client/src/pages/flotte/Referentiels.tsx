@@ -13,6 +13,7 @@ import {
   Trash2,
   Sparkles,
   Eraser,
+  Satellite,
 } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type {
@@ -23,12 +24,13 @@ import type {
 import { FlotteLayout } from "@/components/FlotteLayout";
 import { EditChauffeurModal } from "@/components/modals/EditChauffeurModal";
 import { EditClientInterneModal } from "@/components/modals/EditClientInterneModal";
+import { ConfigGpsTab } from "@/components/flotte/ConfigGps";
 import { EditMotifModal } from "@/components/modals/EditMotifModal";
 import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth";
 import { cn, includesLower } from "@/lib/cn";
 
-type Tab = "chauffeurs" | "clients" | "motifs";
+type Tab = "chauffeurs" | "clients" | "motifs" | "gps";
 
 const CATEGORIES_FLOTTE = [
   "preparation",
@@ -52,15 +54,17 @@ export default function ReferentielsFlottePage() {
       <div className="space-y-4">
         {user?.role === "admin" && <DemoBanner />}
 
-        <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="grid grid-cols-4 gap-1 p-1 bg-slate-100 rounded-lg">
           <SubTab active={tab === "clients"}    onClick={() => setTab("clients")}    icon={<Users2 className="h-4 w-4" />}        label="Clients" />
           <SubTab active={tab === "chauffeurs"} onClick={() => setTab("chauffeurs")} icon={<Truck className="h-4 w-4" />}         label="Chauffeurs" />
           <SubTab active={tab === "motifs"}     onClick={() => setTab("motifs")}     icon={<AlertTriangle className="h-4 w-4" />} label="Motifs" />
+          <SubTab active={tab === "gps"}        onClick={() => setTab("gps")}        icon={<Satellite className="h-4 w-4" />}     label="Suivi GPS" />
         </div>
 
         {tab === "clients" && <ClientsTab />}
         {tab === "chauffeurs" && <ChauffeursTab />}
         {tab === "motifs" && <MotifsTab />}
+        {tab === "gps" && <ConfigGpsTab />}
       </div>
     </FlotteLayout>
   );

@@ -12,6 +12,8 @@ import {
   FileUp,
   ListTodo,
   Columns3,
+  MapPin,
+  Route as RouteIcon,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/lib/auth";
@@ -30,6 +32,8 @@ const SECTIONS: FlotteSection[] = [
   { to: "/flotte/en-attente",        label: "À faire",         icon: ListTodo,       description: "Toutes les livraisons à faire" },
   { to: "/flotte/planning",          label: "Planning",       icon: Columns3,        description: "Glisser-déposer" },
   { to: "/flotte/planifiees",        label: "Calendrier",      icon: CalendarClock,  description: "Livraisons à venir" },
+  { to: "/flotte/carte",             label: "Carte",          icon: MapPin,         description: "Chauffeurs en direct" },
+  { to: "/flotte/trajets",           label: "Trajets",        icon: RouteIcon,      description: "Trajets & preuves" },
   { to: "/flotte/effectuees",        label: "Effectuées",     icon: CheckCircle2,   description: "Livraisons terminées" },
   { to: "/flotte/non-conformites",   label: "Retards & LOI 10h",icon: AlertTriangle,  description: "Retards & LOI 10h" },
   { to: "/flotte/kpi",               label: "KPI",            icon: BarChart3,      description: "Tableau de bord" },

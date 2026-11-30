@@ -15,6 +15,14 @@
  */
 
 import type {
+  ConfigGps,
+  FlotteLiveReponse,
+  JourneeChauffeur,
+  MissionsChauffeurReponse,
+  PreuveLivraison,
+  TrajetChauffeurReponse,
+} from "@/types/chauffeur";
+import type {
   AuthSession,
   ChauffeurFlotte,
   ClientLivraisonInterne,
@@ -657,15 +665,38 @@ export const CHAUFFEUR_EXTERNE: ChauffeurFlotte = {
   id: CHAUFFEUR_EXTERNE_ID, nom: "Chauffeur / Livreur Externe", plaque: "", site: "", telephone: "", actif: true,
 };
 
+// ─── Module chauffeur : GPS, missions, preuves ───────────────────────────────
+
+export const chauffeur = {
+  missions: (acteurEmail: string) => apiGet<MissionsChauffeurReponse>("getMissionsChauffeur", { acteurEmail }),
+  journee: (acteurEmail: string, action: "start" | "stop", position?: { lat: number; lon: number }) =>
+    apiPost<{ ok: true; journee: JourneeChauffeur }>("chauffeurJournee", { acteurEmail, action, position }),
+  /** Envoie une étape (récupéré / arrivé / livré / non livré). `payload` contient l'action, la position, les photos… */
+  jalon: (acteurEmail: string, payload: Record<string, unknown>) =>
+    apiPost<{ ok: true; resultats: { expId: string; dist?: number | null; horsZone?: boolean; pointAConfirmer?: boolean; doublon?: boolean }[] }>(
+      "chauffeurJalon", { acteurEmail, ...payload } as Record<string, ParamValue>),
+};
+
+export const flotteSuivi = {
+  live: (acteurEmail: string) => apiGet<FlotteLiveReponse>("getFlotteLive", { acteurEmail }),
+  trajet: (acteurEmail: string, chauffeurId: string, date: string) =>
+    apiGet<TrajetChauffeurReponse>("getTrajetChauffeur", { acteurEmail, chauffeurId, date }),
+  preuve: (acteurEmail: string, expId: string) => apiGet<PreuveLivraison>("getPreuveLivraison", { acteurEmail, expId }),
+  fichier: (acteurEmail: string, fileId: string) => apiGet<{ dataUrl: string }>("getPreuveFichier", { acteurEmail, fileId }),
+  confirmerPoint: (input: { acteurEmail: string; clientId: string; lat: number; lon: number; rayon?: number }) =>
+    apiPost<{ ok: true; livraisonsMisesAJour: number }>("confirmerPointClient", input),
+  config: (acteurEmail: string) => apiGet<ConfigGps>("getConfigGps", { acteurEmail }),
+};
+
 export const flotteChauffeurs = {
   /** `actifsOnly` = liste destinée à l'attribution : on y ajoute le choix « Chauffeur / Livreur Externe ». */
   list: (actifsOnly = false) =>
     apiGet<ChauffeurFlotte[]>("getChauffeursFlotte", actifsOnly ? { actifsOnly: "true" } : {}).then((l) =>
       actifsOnly && !l.some((c) => c.id === CHAUFFEUR_EXTERNE_ID) ? [...l, CHAUFFEUR_EXTERNE] : l,
     ),
-  add: (input: { nom: string; plaque: string; site?: string; telephone?: string }) =>
+  add: (input: { nom: string; plaque: string; site?: string; telephone?: string; email?: string }) =>
     apiPost<{ ok: true }>("addChauffeurFlotte", input),
-  update: (input: { id: string; nom?: string; plaque?: string; site?: string; telephone?: string; actif?: boolean }) =>
+  update: (input: { id: string; nom?: string; plaque?: string; site?: string; telephone?: string; actif?: boolean; email?: string }) =>
     apiPost<{ ok: true }>("updateChauffeurFlotte", input),
   delete: (id: string) => apiPost<{ ok: true }>("deleteChauffeurFlotte", { id }),
 };
@@ -780,6 +811,8 @@ export const api = {
   utils,
   // Module flotte interne
   flotteChauffeurs,
+  chauffeur,
+  flotteSuivi,
   flotteClients,
   flotteMotifs,
   flotteLivraisons,

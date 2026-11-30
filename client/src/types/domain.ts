@@ -10,7 +10,8 @@ export type Role =
   | "chef_poste"    // Garde à l'entrée du site (login par PIN)
   | "agent_showroom" // Agent sécurité showroom — autorise l'entrée client (login par PIN)
   | "commercial"
-  | "chef_flotte";  // Gestion des chauffeurs et de la flotte interne DMC
+  | "chef_flotte"   // Gestion des chauffeurs et de la flotte interne DMC
+  | "chauffeur";    // Chauffeur DMC : tablette / smartphone, suivi GPS et preuves de livraison (login par PIN)
 
 export type Site = "Dakar" | "Diamniadio" | "";
 
@@ -136,6 +137,10 @@ export interface ChauffeurFlotte {
   site: string;
   telephone: string;
   actif: boolean;
+  /** Compte de connexion (rôle chauffeur) rattaché à ce chauffeur */
+  email?: string;
+  /** Identifiant à saisir dans Traccar Client */
+  codeGps?: string;
 }
 
 export interface ClientLivraisonInterne {

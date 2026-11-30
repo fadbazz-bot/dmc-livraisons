@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Save, Truck } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { ChauffeurFlotte } from "@/types/domain";
@@ -23,6 +23,12 @@ export function EditChauffeurModal({ existing, open, onClose }: Props) {
   const [site, setSite] = useState(existing?.site ?? "");
   const [telephone, setTelephone] = useState(existing?.telephone ?? "");
   const [actif, setActif] = useState(existing?.actif ?? true);
+  const [email, setEmail] = useState(existing?.email ?? "");
+  const { data: comptes = [] } = useQuery({
+    queryKey: ["utilisateurs", "chauffeur"],
+    queryFn: () => api.referentiels.utilisateurs({ role: "chauffeur" }),
+    enabled: open,
+  });
 
   const m = useMutation({
     mutationFn: () => {
@@ -34,6 +40,7 @@ export function EditChauffeurModal({ existing, open, onClose }: Props) {
           site,
           telephone: telephone.trim(),
           actif,
+          email,
         });
       }
       return api.flotteChauffeurs.add({
@@ -41,6 +48,7 @@ export function EditChauffeurModal({ existing, open, onClose }: Props) {
         plaque: plaque.trim().toUpperCase(),
         site,
         telephone: telephone.trim(),
+        email,
       });
     },
     onSuccess: () => {
@@ -126,6 +134,19 @@ export function EditChauffeurModal({ existing, open, onClose }: Props) {
               className="input"
             />
           </div>
+        </div>
+        <div>
+          <label htmlFor="compte" className="label">Compte de connexion (téléphone du chauffeur)</label>
+          <select id="compte" value={email} onChange={(e) => setEmail(e.target.value)} className="input">
+            <option value="">— Aucun (pas d'application chauffeur) —</option>
+            {comptes.map((c) => (
+              <option key={c.id} value={c.email}>{c.nom} — {c.site || "sans site"}</option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-slate-500">
+            Crée d'abord le compte dans Utilisateurs (rôle « Chauffeur », site + PIN), puis rattache-le ici.
+            {existing?.codeGps && <> Identifiant Traccar de ce chauffeur : <strong className="font-mono">{existing.codeGps}</strong>.</>}
+          </p>
         </div>
         {isEdit && (
           <label className="flex items-center gap-2 text-sm">

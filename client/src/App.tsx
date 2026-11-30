@@ -24,6 +24,9 @@ import NonConformitesPage from "@/pages/flotte/NonConformites";
 import KpiFlottePage from "@/pages/flotte/KpiFlotte";
 import ImportNavPage from "@/pages/flotte/ImportNav";
 import ReferentielsFlottePage from "@/pages/flotte/Referentiels";
+import ChauffeurPage from "@/pages/Chauffeur";
+import CarteFlottePage from "@/pages/flotte/Carte";
+import TrajetsFlottePage from "@/pages/flotte/Trajets";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { routeAccueil, routeAutorisee } from "@/lib/nav";
 import { useEffect } from "react";
@@ -73,6 +76,9 @@ function AppRouter() {
       <Route path="/flotte/kpi"             component={KpiFlottePage} />
       <Route path="/flotte/import-nav"      component={ImportNavPage} />
       <Route path="/flotte/referentiels"    component={ReferentielsFlottePage} />
+      <Route path="/flotte/carte"           component={CarteFlottePage} />
+      <Route path="/flotte/trajets"         component={TrajetsFlottePage} />
+      <Route path="/chauffeur"              component={ChauffeurPage} />
       {/* Compat ancienne URL */}
       <Route path="/referentiels-flotte"    component={() => <Redirect to="/flotte/referentiels" />} />
       <Route>

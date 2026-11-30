@@ -18,6 +18,9 @@ import {
   CheckCircle2,
   AlertTriangle,
   FileUp,
+  MapPin,
+  Route as RouteIcon,
+  Smartphone,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { Role } from "@/types/domain";
@@ -52,6 +55,8 @@ export const FLOTTE_SOUS_MENU: NavChild[] = [
   { to: "/flotte/en-attente",      label: "À faire",         icon: ListTodo,      section: "Livraisons" },
   { to: "/flotte/planning",        label: "Planning",        icon: Columns3,      section: "Livraisons" },
   { to: "/flotte/planifiees",      label: "Calendrier",      icon: CalendarDays,  section: "Livraisons" },
+  { to: "/flotte/carte",           label: "Carte en direct", icon: MapPin,        section: "Chauffeurs" },
+  { to: "/flotte/trajets",         label: "Trajets & preuves", icon: RouteIcon,   section: "Chauffeurs" },
   { to: "/flotte/effectuees",      label: "Effectuées",      icon: CheckCircle2,  section: "Suivi" },
   { to: "/flotte/non-conformites", label: "Retards & LOI 10h", icon: AlertTriangle, section: "Suivi" },
   { to: "/flotte/kpi",             label: "KPI",             icon: BarChart3,     section: "Suivi" },
@@ -64,6 +69,7 @@ export const NAV: NavItem[] = [
   { to: "/nouvelle-demande",  label: "Nouvelle demande",     short: "Nouveau",    icon: PackagePlus,    group: "commandes", roles: ["commercial", "admin"] },
   { to: "/poste-garde",       label: "Poste de garde",       short: "Garde",      icon: ShieldCheck,    group: "terrain",   roles: ["chef_poste", "coordinateur", "admin"] },
   { to: "/agent-showroom",    label: "Agent showroom",       short: "Showroom",   icon: DoorOpen,       group: "terrain",   roles: ["agent_showroom", "coordinateur", "admin"] },
+  { to: "/chauffeur",         label: "Mes livraisons",       short: "Livraisons", icon: Smartphone,     group: "terrain",   roles: ["chauffeur"] },
   { to: "/responsable",       label: "Préparation",          short: "Prépa",      icon: Wrench,         group: "terrain",   roles: ["responsable", "coordinateur", "admin"] },
   { to: "/coordination",      label: "Coordination",         short: "Coordo",     icon: LifeBuoy,       group: "terrain",   roles: ["coordinateur", "admin"] },
   { to: "/non-conformites",   label: "Non-conformités",      short: "Qualité",    icon: ClipboardCheck, group: "terrain",   roles: ["responsable", "coordinateur", "admin"] },
@@ -89,6 +95,7 @@ export const ROLE_LABELS: Record<string, string> = {
   agent_showroom: "Agent showroom",
   coordinateur: "Coordinateur",
   chef_flotte: "Responsable chauffeurs",
+  chauffeur: "Chauffeur",
 };
 
 /** Entrées de navigation visibles pour un utilisateur (même règles bureau et mobile). */
@@ -97,6 +104,7 @@ export function navPourUtilisateur(user: { role: string; superviseurFlotte?: boo
   return NAV.filter((n) => {
     if (role === "chef_flotte") return n.to === "/flotte/aujourdhui";
     if (role === "agent_showroom") return n.to === "/agent-showroom";
+    if (role === "chauffeur") return n.to === "/chauffeur";
     if (n.roles && !n.roles.includes(role)) return false;
     if (n.flagSuperviseur && role !== "admin" && !user.superviseurFlotte) return false;
     return true;
@@ -121,6 +129,7 @@ export function routeAccueil(role: string): string {
   switch (role) {
     case "chef_flotte":    return "/flotte/aujourdhui";
     case "agent_showroom": return "/agent-showroom";
+    case "chauffeur":      return "/chauffeur";
     case "chef_poste":     return "/poste-garde";
     case "responsable":    return "/responsable";
     case "coordinateur":   return "/coordination";
@@ -137,6 +146,7 @@ export function routeAutorisee(user: { role: string; superviseurFlotte?: boolean
   if (path === "/" || role === "admin") return true;
   if (role === "chef_flotte") return path.startsWith("/flotte") || path === "/referentiels-flotte";
   if (role === "agent_showroom") return path === "/agent-showroom";
+  if (role === "chauffeur") return path === "/chauffeur";
   if (role === "chef_poste") return path === "/poste-garde";
   const item = NAV.find((n) => path === n.to || (n.prefix && path.startsWith(n.prefix)));
   if (!item) return true; // adresse inconnue : page « introuvable »
