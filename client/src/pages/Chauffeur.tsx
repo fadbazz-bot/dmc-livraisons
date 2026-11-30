@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, BatteryLow, Camera, CheckCircle2, CloudOff, Clock, MapPin, Navigation, PackageCheck,
-  Phone, PlayCircle, StopCircle, Truck, XCircle, Satellite, Loader2,
+  Phone, PlayCircle, StopCircle, Truck, XCircle, Satellite, Loader2, ClipboardCheck, Fuel, ScanLine, Share2,
 } from "lucide-react";
 import { api, ApiError } from "@/api/appsScript";
 import { useAuth } from "@/lib/auth";
@@ -11,15 +11,26 @@ import { PageHeader } from "@/components/PageHeader";
 import { Modal } from "@/components/Modal";
 import { MultiPhotoCapture } from "@/components/MultiPhotoCapture";
 import { SignaturePad } from "@/components/SignaturePad";
+import { ScanQr, lireQrBon } from "@/components/ScanQr";
+import { ModaleControleVehicule, ModalePlein } from "@/components/chauffeur/ModalesVehicule";
+import { TourneeCard } from "@/components/chauffeur/TourneeCard";
 import { distanceM, formatDistance, positionPrecise } from "@/lib/geo";
 import { ajouterFile, effacerRefus, estErreurReseau, lireFile, lireRefus, viderFile, type Refus } from "@/lib/chauffeurQueue";
-import type { ActionChauffeur, EtapeChauffeur, MissionChauffeur, PositionAppareil, StatutMission } from "@/types/chauffeur";
+import { LIBELLES_RESERVE, type ActionChauffeur, type ControleVehiculeInput, type EtapeChauffeur, type MissionChauffeur, type PleinInput, type StatutMission, type TypeReserve } from "@/types/chauffeur";
 import { cn } from "@/lib/cn";
 
 const STATUT_APRES: Record<EtapeChauffeur, StatutMission> = { recupere: "recupere", arrive: "arrive", livre: "livre", echec: "echec" };
 
 function heure(iso: string | null): string {
   return iso ? new Date(iso).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dakar" }) : "";
+}
+
+/** Numéro au format international pour WhatsApp (Sénégal par défaut : +221). */
+function numeroWhatsapp(tel: string): string | null {
+  let n = (tel || "").replace(/[^\d]/g, "");
+  if (n.startsWith("00")) n = n.slice(2);
+  if (n.length === 9 && n.startsWith("7")) n = "221" + n;
+  return n.length >= 10 && n.length <= 15 ? n : null;
 }
 
 function nouvelId(): string {
@@ -38,12 +49,23 @@ export default function ChauffeurPage() {
   const [occupe, setOccupe] = useState<string | null>(null);
   const [livraison, setLivraison] = useState<MissionChauffeur | null>(null);
   const [echec, setEchec] = useState<MissionChauffeur | null>(null);
+  const [controle, setControle] = useState<{ type: "depart" | "retour"; apresStop?: boolean } | null>(null);
+  const [plein, setPlein] = useState(false);
+  const [scanPour, setScanPour] = useState<MissionChauffeur | null>(null);
+  const [bonsScannes, setBonsScannes] = useState<Set<string>>(new Set());
 
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["chauffeur-missions", email],
     queryFn: () => api.chauffeur.missions(email),
     enabled: !!email,
     refetchInterval: 60000,
+  });
+
+  const { data: vehicule } = useQuery({
+    queryKey: ["chauffeur-vehicule", email],
+    queryFn: () => api.chauffeur.etatVehicule(email),
+    enabled: !!email,
+    refetchInterval: 300000,
   });
 
   const rafraichirFile = useCallback(async () => {
@@ -54,6 +76,8 @@ export default function ChauffeurPage() {
   const envoyerAction = useCallback(
     (a: ActionChauffeur) => {
       if (a.type === "journee") return api.chauffeur.journee(email, a.payload.action as "start" | "stop", a.payload.position as { lat: number; lon: number } | undefined);
+      if (a.type === "controle") return api.chauffeur.controleVehicule(email, { ...(a.payload as unknown as ControleVehiculeInput), clientId: a.clientId });
+      if (a.type === "plein") return api.chauffeur.plein(email, { ...(a.payload as unknown as PleinInput), clientId: a.clientId });
       return api.chauffeur.jalon(email, { ...a.payload, clientId: a.clientId, clientTs: a.clientTs });
     },
     [email],
@@ -62,7 +86,10 @@ export default function ChauffeurPage() {
   const vider = useCallback(async () => {
     const r = await viderFile(envoyerAction);
     await rafraichirFile();
-    if (r.envoyees > 0) await qc.invalidateQueries({ queryKey: ["chauffeur-missions"] });
+    if (r.envoyees > 0) {
+      await qc.invalidateQueries({ queryKey: ["chauffeur-missions"] });
+      await qc.invalidateQueries({ queryKey: ["chauffeur-vehicule"] });
+    }
     return r;
   }, [envoyerAction, qc, rafraichirFile]);
 
@@ -84,6 +111,7 @@ export default function ChauffeurPage() {
       try {
         await envoyerAction(a);
         await qc.invalidateQueries({ queryKey: ["chauffeur-missions"] });
+        await qc.invalidateQueries({ queryKey: ["chauffeur-vehicule"] });
         return "envoye";
       } catch (e) {
         if (!estErreurReseau(e)) throw e; // refus du serveur : on le montre tout de suite
@@ -101,7 +129,7 @@ export default function ChauffeurPage() {
       const position = await positionPrecise();
       const r = await executer({
         clientId: nouvelId(), clientTs: Date.now(), type: "jalon", libelle,
-        payload: { action: etape, expIds, position, ...extra },
+        payload: { action: etape, expIds, position, ...(etape === "recupere" ? { bonsScannes: expIds.filter((id) => bonsScannes.has(id)) } : {}), ...extra },
       });
       toast.success(r === "envoye" ? "Enregistré" : "Enregistré sur l'appareil — envoi dès que le réseau revient");
       return true;
@@ -120,8 +148,61 @@ export default function ChauffeurPage() {
       try { const p = await positionPrecise(8000, 100); position = { lat: p.lat, lon: p.lon }; } catch { /* la journée peut démarrer sans position */ }
       await executer({ clientId: nouvelId(), clientTs: Date.now(), type: "journee", libelle: action === "start" ? "Début de journée" : "Fin de journée", payload: { action, position } });
       toast.success(action === "start" ? "Bonne journée !" : "Journée terminée, merci");
+      if (action === "start" && vehicule && !vehicule.departFait) setControle({ type: "depart" });
     } catch (e) {
       toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
+    } finally {
+      setOccupe(null);
+    }
+  }
+
+  /** Fin de journée : propose d'abord le contrôle du véhicule au retour (qu'on peut passer). */
+  function terminerJournee() {
+    if (vehicule && !vehicule.retourFait && !file.some((a) => a.type === "controle" && a.payload.type === "retour")) setControle({ type: "retour", apresStop: true });
+    else void journee("stop");
+  }
+
+  async function enregistrerControle(input: ControleVehiculeInput) {
+    const apresStop = controle?.apresStop;
+    try {
+      const r = await executer({ clientId: nouvelId(), clientTs: Date.now(), type: "controle", libelle: input.type === "depart" ? "Contrôle départ" : "Contrôle retour", payload: input as unknown as Record<string, unknown> });
+      toast.success(r === "envoye" ? "Contrôle enregistré" : "Contrôle gardé sur l'appareil — envoi dès que le réseau revient");
+      setControle(null);
+      if (apresStop) void journee("stop");
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
+      return false;
+    }
+  }
+
+  async function enregistrerPlein(input: PleinInput) {
+    try {
+      const r = await executer({ clientId: nouvelId(), clientTs: Date.now(), type: "plein", libelle: "Plein de carburant", payload: input as unknown as Record<string, unknown> });
+      toast.success(r === "envoye" ? "Plein enregistré" : "Plein gardé sur l'appareil — envoi dès que le réseau revient");
+      setPlein(false);
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
+      return false;
+    }
+  }
+
+  async function partagerLien(m: MissionChauffeur) {
+    setOccupe("lien" + m.expId);
+    try {
+      const l = await api.chauffeur.lienSuivi(email, m.expId);
+      const num = numeroWhatsapp(l.telephone || m.telephone);
+      if (num) {
+        window.open(`https://wa.me/${num}?text=${encodeURIComponent(l.message)}`, "_blank", "noopener");
+      } else if (navigator.share) {
+        await navigator.share({ text: l.message });
+      } else {
+        await navigator.clipboard.writeText(l.message);
+        toast.success("Lien copié : collez-le dans un message au client.");
+      }
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
     } finally {
       setOccupe(null);
     }
@@ -211,7 +292,7 @@ export default function ChauffeurPage() {
             </p>
           </div>
           {journeeActive ? (
-            <button className="btn-outline gap-2" disabled={occupe === "journee"} onClick={() => journee("stop")}>
+            <button className="btn-outline gap-2" disabled={occupe === "journee"} onClick={terminerJournee}>
               <StopCircle className="h-4 w-4" /> Terminer
             </button>
           ) : (
@@ -220,6 +301,22 @@ export default function ChauffeurPage() {
             </button>
           )}
         </div>
+
+        {journeeActive && vehicule && (
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              className={cn("card flex items-center justify-center gap-2 p-3 text-sm font-medium", !vehicule.departFait ? "border-amber-300 bg-amber-50 text-amber-900" : "text-slate-700")}
+              onClick={() => setControle({ type: vehicule.departFait && !vehicule.retourFait ? "retour" : "depart" })}
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              {!vehicule.departFait ? "Contrôle du véhicule (départ)" : vehicule.retourFait ? "Contrôles faits" : "Contrôle de retour"}
+            </button>
+            <button className="card flex items-center justify-center gap-2 p-3 text-sm font-medium text-slate-700" onClick={() => setPlein(true)}>
+              <Fuel className="h-4 w-4" /> J'ai fait le plein
+            </button>
+          </div>
+        )}
+        {journeeActive && missions.filter((m) => ["a_recuperer", "recupere"].includes(statutDe.get(m.expId) ?? m.statut)).length >= 2 && <TourneeCard email={email} />}
 
         {isLoading && <p className="py-8 text-center text-sm text-slate-500">Chargement…</p>}
         {data && missions.length === 0 && (
@@ -243,6 +340,9 @@ export default function ChauffeurPage() {
             statut={statutDe.get(m.expId) ?? m.statut}
             journeeActive={journeeActive}
             occupe={occupe}
+            bonScanne={bonsScannes.has(m.expId)}
+            onScanBon={() => setScanPour(m)}
+            onLien={() => partagerLien(m)}
             onRecupere={() => agir(`Récupéré ${m.client}`, "recupere", [m.expId])}
             onArrive={async () => {
               if (m.point) {
@@ -274,6 +374,32 @@ export default function ChauffeurPage() {
             const ok = await agir(`Livré ${livraison.client}`, "livre", [livraison.expId], extra);
             if (ok) setLivraison(null);
             return ok;
+          }}
+        />
+      )}
+      {controle && vehicule && (
+        <ModaleControleVehicule
+          type={controle.type}
+          plaque={vehicule.plaque}
+          dernierKm={vehicule.dernierKm}
+          onClose={() => setControle(null)}
+          onPasser={controle.type === "depart" || controle.apresStop ? () => { const a = controle.apresStop; setControle(null); if (a) void journee("stop"); } : undefined}
+          onValider={enregistrerControle}
+        />
+      )}
+      {plein && vehicule && <ModalePlein plaque={vehicule.plaque} dernierKm={vehicule.dernierKm} onClose={() => setPlein(false)} onValider={enregistrerPlein} />}
+      {scanPour && (
+        <ScanQr
+          titre={`Vérifier le bon — ${scanPour.client}`}
+          consigne="Scannez le QR code imprimé sur le bon de livraison remis au poste de garde."
+          onClose={() => setScanPour(null)}
+          onResult={(texte) => {
+            const m = scanPour;
+            setScanPour(null);
+            const id = lireQrBon(texte);
+            if (id === m.expId) { setBonsScannes((s) => new Set(s).add(m.expId)); toast.success("Bon conforme : c'est la bonne commande."); }
+            else if (id) toast.error(`Ce bon ne correspond pas à ${m.client}. Vérifiez la marchandise avant de partir.`);
+            else toast.error("Ce QR code n'est pas un bon de livraison DMC.");
           }}
         />
       )}
@@ -312,6 +438,7 @@ const ETAPES: { id: StatutMission; label: string }[] = [
 function CarteMission(props: {
   m: MissionChauffeur; statut: StatutMission; journeeActive: boolean; occupe: string | null;
   onRecupere: () => void; onArrive: () => void; onLivre: () => void; onEchec: () => void;
+  bonScanne: boolean; onScanBon: () => void; onLien: () => void;
 }) {
   const { m, statut, journeeActive, occupe } = props;
   const termine = statut === "livre" || statut === "echec";
@@ -371,8 +498,22 @@ function CarteMission(props: {
       {!termine && (
         <div className="mt-4 space-y-2">
           {statut === "a_recuperer" && (
-            <button className="btn-primary w-full gap-2 !py-3" disabled={occupee || !journeeActive} onClick={props.onRecupere}>
-              {occupe ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackageCheck className="h-4 w-4" />} J'ai récupéré la marchandise
+            <>
+              {props.bonScanne ? (
+                <p className="flex items-center gap-2 rounded bg-green-50 p-2 text-xs text-green-800"><CheckCircle2 className="h-4 w-4" /> Bon de livraison vérifié : c'est la bonne commande.</p>
+              ) : (
+                <button className="btn-outline w-full gap-2" disabled={occupee} onClick={props.onScanBon}>
+                  <ScanLine className="h-4 w-4" /> Scanner le bon (vérifier la commande)
+                </button>
+              )}
+              <button className="btn-primary w-full gap-2 !py-3" disabled={occupee || !journeeActive} onClick={props.onRecupere}>
+                {occupe ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackageCheck className="h-4 w-4" />} J'ai récupéré la marchandise
+              </button>
+            </>
+          )}
+          {(statut === "recupere" || statut === "arrive") && (
+            <button className="btn-outline w-full gap-2" disabled={occupee} onClick={props.onLien}>
+              {occupe === "lien" + m.expId ? <Loader2 className="h-4 w-4 animate-spin" /> : <Share2 className="h-4 w-4" />} Envoyer le lien de suivi au client
             </button>
           )}
           {statut === "recupere" && (
@@ -417,6 +558,10 @@ function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
   const [horsZoneMotif, setHorsZoneMotif] = useState("");
   const [horsZone, setHorsZone] = useState<{ d: number } | null>(null);
   const [envoi, setEnvoi] = useState(false);
+  const [avecReserve, setAvecReserve] = useState(false);
+  const [typeReserve, setTypeReserve] = useState<TypeReserve>("colis_abime");
+  const [descReserve, setDescReserve] = useState("");
+  const [photosReserve, setPhotosReserve] = useState<string[]>([]);
 
   // Dès l'ouverture : sommes-nous bien chez le client ?
   useEffect(() => {
@@ -432,8 +577,13 @@ function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
   async function valider() {
     if (photos.length < photosMin) { toast.error(`Prenez au moins ${photosMin} photo de la marchandise livrée.`); return; }
     if (horsZone && horsZoneMotif.trim().length < 5) { toast.error("Vous êtes loin de l'adresse du client : expliquez pourquoi."); return; }
+    if (avecReserve && descReserve.trim().length < 5) { toast.error("Décrivez la réserve : colis concernés, quantité…"); return; }
+    if (avecReserve && photosReserve.length < 1) { toast.error("Prenez une photo de la réserve (colis abîmé, manque…)."); return; }
     setEnvoi(true);
-    const ok = await onValider({ photos, signature: signature ?? undefined, signataire: signataire.trim(), commentaire: commentaire.trim(), horsZoneMotif: horsZoneMotif.trim() || undefined });
+    const ok = await onValider({
+      photos, signature: signature ?? undefined, signataire: signataire.trim(), commentaire: commentaire.trim(), horsZoneMotif: horsZoneMotif.trim() || undefined,
+      ...(avecReserve ? { reserve: { type: typeReserve, description: descReserve.trim() }, photosReserve } : {}),
+    });
     if (!ok) setEnvoi(false);
   }
 
@@ -467,6 +617,24 @@ function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
           required
           maxPhotos={photosMax}
         />
+        <div className="rounded-ctl border border-slate-200 p-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-900">
+            <input type="checkbox" checked={avecReserve} onChange={(e) => setAvecReserve(e.target.checked)} className="h-4 w-4" />
+            Le client émet une réserve (colis abîmé, manquant…)
+          </label>
+          {avecReserve && (
+            <div className="mt-3 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(LIBELLES_RESERVE) as TypeReserve[]).map((t) => (
+                  <button key={t} type="button" onClick={() => setTypeReserve(t)} className={cn("rounded-full border px-3 py-1.5 text-sm", typeReserve === t ? "border-amber-600 bg-amber-50 text-amber-900" : "border-slate-200 text-slate-600")}>{LIBELLES_RESERVE[t]}</button>
+                ))}
+              </div>
+              <textarea className="input w-full" rows={2} value={descReserve} onChange={(e) => setDescReserve(e.target.value)} placeholder="Quels colis, combien, quel dommage ?" />
+              <MultiPhotoCapture label="Photos de la réserve" hint="Montrez le dommage ou le manque de près." values={photosReserve} onChange={setPhotosReserve} required maxPhotos={4} />
+              <p className="text-xs text-slate-500">Une non-conformité sera ouverte et le responsable prévenu. Faites signer le client malgré la réserve.</p>
+            </div>
+          )}
+        </div>
         <div>
           <label className="label">Signature du client {m.demandeDecharge && <span className="text-red-500">(décharge demandée)</span>}</label>
           <SignaturePad onChange={setSignature} />

@@ -51,6 +51,8 @@ export interface Utilisateur {
 
 export interface AuthSession extends Utilisateur {
   pinAuth?: boolean;
+  /** Jeton de session signé par le serveur (obligatoire depuis le déploiement des sessions sécurisées) */
+  token?: string;
 }
 
 // ─── Commande / Expédition ───────────────────────────────────────────────────

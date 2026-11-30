@@ -1,4 +1,5 @@
-import { forwardRef } from "react";
+import { forwardRef, useEffect, useState } from "react";
+import { qrBonLivraison } from "@/lib/qr";
 import type { Expedition } from "@/types/domain";
 import { formatDateTime } from "@/lib/format";
 
@@ -25,6 +26,12 @@ export const BonLivraison = forwardRef<HTMLDivElement, BonLivraisonProps>(functi
   ref,
 ) {
   const dateEmission = formatDateTime(new Date().toISOString());
+  const [qr, setQr] = useState<string | null>(null);
+  useEffect(() => {
+    let vivant = true;
+    qrBonLivraison(exp.id, 220).then((u) => { if (vivant) setQr(u); }).catch(() => undefined);
+    return () => { vivant = false; };
+  }, [exp.id]);
 
   return (
     <div
@@ -93,6 +100,15 @@ export const BonLivraison = forwardRef<HTMLDivElement, BonLivraisonProps>(functi
             À remettre au responsable du magasin pour enclencher le chargement.
           </div>
         </div>
+        {qr && (
+          <div className="mt-3 flex items-center gap-3 border-t border-brand-900/30 pt-3">
+            <img src={qr} alt="QR code du bon" width={88} height={88} />
+            <div className="text-xs text-slate-700">
+              <strong>QR code du bon.</strong> Scanné au poste de garde et par le chauffeur DMC pour retrouver la commande sans erreur de saisie.
+              Il ne contient aucun code de retrait.
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Signatures */}

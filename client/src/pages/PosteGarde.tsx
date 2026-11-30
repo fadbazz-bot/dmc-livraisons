@@ -1,8 +1,10 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Truck, LogOut, RefreshCw, Users, ChevronDown, ChevronRight, Camera, AlertTriangle } from "lucide-react";
+import { Truck, LogOut, RefreshCw, Users, ChevronDown, ChevronRight, Camera, AlertTriangle, ScanLine } from "lucide-react";
 import { api } from "@/api/appsScript";
 import { useAuth } from "@/lib/auth";
+import { useToast } from "@/components/Toast";
+import { ScanQr, lireQrBon } from "@/components/ScanQr";
 import { cacheSet, persistedCache } from "@/lib/persistentCache";
 import type { Expedition } from "@/types/domain";
 import { StatutBadge } from "@/components/StatutBadge";
@@ -22,6 +24,8 @@ type Section = "clients" | "entrer" | "sortir";
 
 export default function PosteGardePage() {
   const { user } = useAuth();
+  const toast = useToast();
+  const [scan, setScan] = useState(false);
   // Un jeu de filtres par onglet : changer d'onglet ne garde pas la recherche d'un autre usage
   const [fClients, setFClients] = useState<FiltresTerrain>({ ...FILTRES_VIDES });
   const [fEntrer, setFEntrer] = useState<FiltresTerrain>({ ...FILTRES_VIDES });
@@ -100,15 +104,21 @@ export default function PosteGardePage() {
               </p>
             </div>
           </div>
-          <button
-            onClick={() => refetch()}
-            disabled={isFetching}
-            className="btn-outline gap-1.5"
-            aria-label="Rafraîchir"
-          >
-            <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
-            <span className="hidden sm:inline">Rafraîchir</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button onClick={() => setScan(true)} className="btn-primary gap-1.5" aria-label="Scanner le bon de livraison">
+              <ScanLine className="h-4 w-4" />
+              <span>Scanner le bon</span>
+            </button>
+            <button
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="btn-outline gap-1.5"
+              aria-label="Rafraîchir"
+            >
+              <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
+              <span className="hidden sm:inline">Rafraîchir</span>
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}
@@ -218,6 +228,22 @@ export default function PosteGardePage() {
       </div>
 
       {/* Modals */}
+      {scan && (
+        <ScanQr
+          titre="Scanner le bon de livraison"
+          onClose={() => setScan(false)}
+          onResult={(texte) => {
+            setScan(false);
+            const id = lireQrBon(texte);
+            const entree = id ? aEntrer.find((e) => e.id === id) : undefined;
+            const sortie = id ? aSortir.find((e) => e.id === id) : undefined;
+            if (!id) toast.error("Ce QR code n'est pas un bon de livraison DMC.");
+            else if (entree) { toast.success(`Commande trouvée : ${entree.nomClient}`); setAConfirmer(entree); }
+            else if (sortie) { toast.success(`Commande trouvée : ${sortie.nomClient}`); setSortieExp(sortie); }
+            else toast.error("Commande introuvable sur ce site, ou déjà traitée.");
+          }}
+        />
+      )}
       {aConfirmer && (
         <ConfirmerClientModal
           exp={aConfirmer}

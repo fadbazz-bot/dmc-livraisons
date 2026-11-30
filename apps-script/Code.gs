@@ -228,13 +228,13 @@ function handleRequest(e) {
       parsedParams[k] = v;
     });
     const params = Object.assign({}, parsedParams, body);
+    authentifierRequete_(action, params);
     ctxEchec = { action: action, expId: params.expId || (Array.isArray(params.expIds) ? params.expIds[0] : ""), email: params.acteurEmail, nom: params.acteurNom };
 
     const routes = {
       // Auth
-      "login":                  () => login(params),
-      "googleLogin":            () => googleLogin(params),
-      "pinLogin":                () => pinLogin(params),
+      "googleLogin":            () => avecJeton_(googleLogin(params)),
+      "pinLogin":                () => avecJeton_(pinLogin(params)),
       // Commandes
       "getCommandes":           () => getCommandes(params),
       "createCommande":         () => createCommande(params),
@@ -348,6 +348,22 @@ function handleRequest(e) {
       "getPreuveFichier":       () => getPreuveFichier(params),
       "confirmerPointClient":   () => confirmerPointClient(params),
       "getConfigGps":           () => getConfigGps(params),
+      "getAlertesFlotte":       () => getAlertesFlotte(params),
+      "chauffeurControleVehicule": () => chauffeurControleVehicule(params),
+      "chauffeurPlein":         () => chauffeurPlein(params),
+      "getEtatVehiculeChauffeur": () => getEtatVehiculeChauffeur(params),
+      "getVehiculesFlotte":     () => getVehiculesFlotte(params),
+      "updateVehiculeFlotte":   () => updateVehiculeFlotte(params),
+      "getControlesVehicules":  () => getControlesVehicules(params),
+      "getTourneeOptimale":     () => getTourneeOptimale(params),
+      "regenererBonLivraison":  () => regenererBonLivraison(params),
+      "getLienSuivi":           () => getLienSuivi(params),
+      "revoquerLienSuivi":      () => revoquerLienSuivi(params),
+      "getSuiviClient":         () => getSuiviClient(params),
+      "avisClient":             () => avisClient(params),
+      "getKpiChauffeurs":       () => getKpiChauffeurs(params),
+      "initialiserModuleChauffeur": () => initialiserModuleChauffeur(params),
+      "getEtatModuleChauffeur": () => getEtatModuleChauffeur(params),
       // Import NAV (validation livraison via export comptable)
       "importNavConfirmation":  () => importNavConfirmation(params),
       // Démo flotte interne — préchargement de données réalistes pour présentation
@@ -369,7 +385,8 @@ function handleRequest(e) {
 
   } catch(err) {
     journaliserEchec_(ctxEchec, err);
-    return jsonResponse({ error: err.message, stack: err.stack }, 500);
+    console.error(err.stack || err.message);
+    return jsonResponse({ error: err.message }, 500);
   }
 }
 
@@ -2844,7 +2861,7 @@ function adminRecalculerTempsService(params) {
 // Une livraison restée bloquée (véhicule parti, saisie jamais passée) peut ensuite être « régularisée » :
 // le coordinateur / l'admin fixe l'heure de sortie réelle, au lieu de laisser courir un chronomètre de 200 h.
 
-const ACTIONS_JOURNALISEES = ["chauffeurJalon", "jalon_entree_site", "jalon_entree_showroom", "jalon_sortie_showroom", "jalon_saisie_code",
+const ACTIONS_JOURNALISEES = ["chauffeurJalon", "chauffeurControleVehicule", "jalon_entree_site", "jalon_entree_showroom", "jalon_sortie_showroom", "jalon_saisie_code",
   "jalon_sortie_site", "jalon_t3", "jalon_chargement_fini", "addPhotoChargement"];
 
 function journaliserEchec_(ctx, err) {
@@ -5816,18 +5833,19 @@ const COL_MIS = {
   SIGNATAIRE:19, SIGNATURE_ID:20, NB_PHOTOS:21, COMMENTAIRE:22, ECHEC_MOTIF:23,
   DIST_REEL_KM:24, DIST_OPT_KM:25, DUREE_REEL_MIN:26, DUREE_OPT_MIN:27, DETOUR_PCT:28, ARRET_MIN:29,
   TRACE_REEL:30, TRACE_OPT:31, CLIENT_IDS:32, ALERTES:33, T_ECHEC:34, FIX_PRECISION_M:35,
+  RESERVES:36, BL_FILE_ID:37,
 };
 const MIS_HEADERS = ["ID","ExpId","ChauffeurId","ChauffeurEmail","Statut",
   "TRecupere","RecupLat","RecupLon","TArrive","ArriveLat","ArriveLon","ArriveDistM",
   "TLivre","LivreLat","LivreLon","LivreDistM","HorsZone","PointAConfirmer",
   "Signataire","SignatureFileId","NbPhotos","Commentaire","EchecMotif",
   "DistReelKm","DistOptKm","DureeReelMin","DureeOptMin","DetourPct","ArretMin",
-  "TraceReel","TraceOpt","ClientIds","Alertes","TEchec","FixPrecisionM"];
+  "TraceReel","TraceOpt","ClientIds","Alertes","TEchec","FixPrecisionM","Reserves","BlFileId"];
 
 const COL_JOURNEE = { ID:1, CHAUFFEUR_ID:2, DATE:3, DEBUT:4, FIN:5, DEBUT_LAT:6, DEBUT_LON:7, FIN_LAT:8, FIN_LON:9, KM_REEL:10 };
 const JOURNEE_HEADERS = ["ID","ChauffeurId","Date","Debut","Fin","DebutLat","DebutLon","FinLat","FinLon","KmReel"];
 
-function chauffeurFeuille_(nom, headers) {
+function chauffeurFeuille_(nom, headers, colsTexte) {
   const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
   let sh = ss.getSheetByName(nom);
   if (!sh) sh = ss.insertSheet(nom);
@@ -5835,6 +5853,7 @@ function chauffeurFeuille_(nom, headers) {
     sh.appendRow(headers);
     sh.getRange(1, 1, 1, headers.length).setBackground("#1a3a5c").setFontColor("#ffffff").setFontWeight("bold");
     sh.setFrozenRows(1);
+    (colsTexte || []).forEach(function(c) { sh.getRange(2, c, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat("@"); });
   } else if (sh.getLastColumn() < headers.length || !sh.getRange(1, headers.length).getValue()) {
     if (sh.getMaxColumns() < headers.length) sh.insertColumnsAfter(sh.getMaxColumns(), headers.length - sh.getMaxColumns());
     sh.getRange(1, 1, 1, headers.length).setValues([headers]).setBackground("#1a3a5c").setFontColor("#ffffff").setFontWeight("bold");
@@ -5842,7 +5861,7 @@ function chauffeurFeuille_(nom, headers) {
   return sh;
 }
 function misSheet_() { return chauffeurFeuille_("MISSIONS_CHAUFFEUR", MIS_HEADERS); }
-function journeeSheet_() { return chauffeurFeuille_("JOURNEES_CHAUFFEUR", JOURNEE_HEADERS); }
+function journeeSheet_() { return chauffeurFeuille_("JOURNEES_CHAUFFEUR", JOURNEE_HEADERS, [3]); }
 
 /** Ajoute les colonnes Email / CodeGPS au référentiel chauffeurs et le point GPS aux clients (une fois). */
 function chauffeurPreparerFeuilles_() {
@@ -6225,6 +6244,8 @@ function chauffeurFixVerifie_(pos, tActionMs) {
   return { lat: +pos.lat, lon: +pos.lon, acc: acc, fixMs: fixMs };
 }
 
+function cmd0(e, cmds) { return cmds[e.CMD_ID] || {}; }
+
 function chauffeurJalon(params) {
   const u = ncUser_(params.acteurEmail);
   const ch = chauffeurParEmail_(u.EMAIL);
@@ -6301,6 +6322,8 @@ function chauffeurJalon(params) {
       const r = savePhotoToDrive_(e, params.signature, "signature", u.EMAIL, u.NOM);
       sigId = r.id;
     }
+    let reserveTxt = "";
+    if (act === "livre") reserveTxt = reserveEnregistrer_(e, ch, u, params);
 
     // Ligne de mission (verrou court)
     const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -6333,7 +6356,8 @@ function chauffeurJalon(params) {
         set(COL_MIS.SIGNATURE_ID, sigId);
         set(COL_MIS.NB_PHOTOS, nbPhotos);
         set(COL_MIS.COMMENTAIRE, [horsZone ? "Hors zone : " + String(params.horsZoneMotif || "") : "", String(params.commentaire || "")].filter(Boolean).join(" — ").substring(0, 300));
-        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE"].filter(Boolean).join(","));
+        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", reserveTxt ? "RESERVE" : ""].filter(Boolean).join(","));
+        if (reserveTxt) set(COL_MIS.RESERVES, reserveTxt);
       } else if (act === "echec") {
         set(COL_MIS.STATUT, "echec");
         sm.getRange(row, COL_MIS.T_ECHEC).setValue(tIso);
@@ -6348,14 +6372,19 @@ function chauffeurJalon(params) {
     const JAL = { recupere: "CHAUFFEUR_RECUPERE", arrive: "CHAUFFEUR_ARRIVE", livre: "CHAUFFEUR_LIVRE", echec: "CHAUFFEUR_ECHEC" };
     addEvenement(expId, JAL[act], u.EMAIL, ch.NOM, tIso,
       lieu + (dist !== null ? " — à " + dist + " m du client" : "") + (horsZone ? " — HORS ZONE : " + String(params.horsZoneMotif || "") : "") +
-      (pointAConfirmer ? " — adresse du client à confirmer" : "") + (act === "echec" ? " — " + String(params.motif) : "") +
+      (pointAConfirmer ? " — adresse du client à confirmer" : "") +
+      (act === "recupere" && Array.isArray(params.bonsScannes) && params.bonsScannes.indexOf(expId) !== -1 ? " — bon de livraison scanné (commande vérifiée)" : "") + (act === "echec" ? " — " + String(params.motif) : "") +
       (act === "livre" ? " — " + nbPhotos + " photo(s)" + (sigId ? ", signée" + (params.signataire ? " par " + params.signataire : "") : ", sans signature") : ""));
     try {
       if (act === "recupere") updateSuiviLivraison({ expId: expId, etat: "recupere" });
       if (act === "livre") updateSuiviLivraison({ expId: expId, etat: "livre", dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
       if (act === "echec") updateSuiviLivraison({ expId: expId, etat: "non_livre", raisonNonLivre: String(params.motif).trim() });
     } catch (err) { console.error("suivi flotte : " + err.message); }
+    if (act === "recupere") { try { lienSuiviCreer_(expId, ch.ID); } catch (err) { console.error("lien suivi : " + err.message); } }
+    if (horsZone) alerteFlotte_("hz_" + expId, "HORS_ZONE", "Livraison hors zone — " + (cmd0(e, cmds).NOM_CLIENT || ""), ch.NOM + " a validé " + (act === "arrive" ? "son arrivée" : "la livraison") + " à " + dist + " m de l'adresse du client. Motif : " + String(params.horsZoneMotif || ""), { chauffeurId: ch.ID, expId: expId, ttl: 21600 });
+    if (act === "livre" || act === "echec") { try { lienSuiviFermer_(expId); } catch (err) { console.error("lien suivi : " + err.message); } }
     if (act === "livre" || act === "echec") { try { chauffeurAnalyser_(expId); } catch (err) { console.error("analyse trajet : " + err.message); } }
+    if (act === "livre") { try { bonLivraisonPdf_(expId, true); } catch (err) { console.error("bon PDF : " + err.message); addEvenement(expId, "BL_PDF_ERREUR", u.EMAIL, ch.NOM, now(), String(err.message).substring(0, 200)); } }
     resultats.push({ expId: expId, dist: dist, horsZone: horsZone, pointAConfirmer: pointAConfirmer });
   });
   return { ok: true, resultats: resultats };
@@ -6478,7 +6507,7 @@ function missionResume_(m, e, cmds) {
     pointAConfirmer: m.POINT_A_CONFIRMER === true || String(m.POINT_A_CONFIRMER).toUpperCase() === "TRUE",
     signataire: m.SIGNATAIRE || "", signee: !!m.SIGNATURE_ID, nbPhotos: n(m.NB_PHOTOS) || 0, echecMotif: m.ECHEC_MOTIF || "", commentaire: m.COMMENTAIRE || "",
     distReelKm: n(m.DIST_REEL_KM), distOptKm: n(m.DIST_OPT_KM), dureeReelMin: n(m.DUREE_REEL_MIN), dureeOptMin: n(m.DUREE_OPT_MIN),
-    detourPct: n(m.DETOUR_PCT), arretMin: n(m.ARRET_MIN),
+    detourPct: n(m.DETOUR_PCT), arretMin: n(m.ARRET_MIN), reserves: m.RESERVES || "", blFileId: m.BL_FILE_ID || "",
   };
 }
 
@@ -6492,13 +6521,14 @@ function getPreuveLivraison(params) {
   const cmds = getCmdsCache(), cm = cmds[e.CMD_ID] || {};
   const client = clientInterneParNom_(cm.NOM_CLIENT, sheetToObjects(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
   const phs = getSheet("PHOTOS_CHARGEMENT").getLastRow() > 1
-    ? sheetToObjects(getSheet("PHOTOS_CHARGEMENT"), COL_PHC).filter(function(r) { return r.EXP_ID === expId && !r.SUPPRIME && ["livraison_client", "signature", "echec_livraison"].indexOf(r.TYPE) !== -1; }) : [];
+    ? sheetToObjects(getSheet("PHOTOS_CHARGEMENT"), COL_PHC).filter(function(r) { return r.EXP_ID === expId && !r.SUPPRIME && ["livraison_client", "signature", "echec_livraison", "reserve_livraison", "bl_pdf"].indexOf(r.TYPE) !== -1; }) : [];
   return {
     ok: true, expId: expId, numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", client: cm.NOM_CLIENT || "", clientId: client ? client.ID : null,
     adresse: client ? String(client.LIEU_LIVRAISON || "") : "", point: pointClient_(client),
     mission: m ? missionResume_(m, e, cmds) : null,
     traceReel: m ? m.TRACE_REEL || "" : "", traceOpt: m ? m.TRACE_OPT || "" : "",
     fichiers: phs.map(function(r) { return { id: r.ID, fileId: r.FILE_ID, type: r.TYPE, at: iso_(r.TIMESTAMP), acteurNom: r.ACTEUR_NOM, url: r.FILE_URL }; }),
+    avis: (function() { const l = rows_(lienSheet_(), COL_LIEN).filter(function(x) { return x.EXP_ID === expId && x.NOTE; }).pop(); return l ? { note: Number(l.NOTE), commentaire: l.COMMENTAIRE || "", at: iso_(l.AVIS_LE) } : null; })(),
   };
 }
 
@@ -6551,4 +6581,708 @@ function getConfigGps(params) {
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
   return { ok: true, cle: gpsCle_(), chauffeurs: chauffeursCodes_().filter(function(c) { return c.ID; })
     .map(function(c) { return { id: c.ID, nom: c.NOM, plaque: c.PLAQUE, codeGps: c.CODE_GPS, email: c.EMAIL || "", actif: c.ACTIF !== false && String(c.ACTIF).toUpperCase() !== "FALSE" }; }) };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MODULE CHAUFFEUR II — alertes, véhicules, tournée, réserves, bon de livraison PDF,
+// notation, lien de suivi client, rapport hebdomadaire, sauvegarde quotidienne
+// ═══════════════════════════════════════════════════════════════════════════════
+
+CONFIG.ARRET_ALERTE_MIN      = 25;     // chauffeur immobile en route depuis plus de N minutes
+CONFIG.TRAJET_ALERTE_MIN     = 120;    // « récupéré » depuis plus de N minutes sans être arrivé
+CONFIG.JOURNEE_HEURE_MAX     = 9.5;    // 09h30 : journée non démarrée malgré des livraisons attribuées
+CONFIG.BATTERIE_ALERTE       = 15;     // % de batterie de l'appareil du chauffeur
+CONFIG.ENTRETIEN_ALERTE_KM   = 500;    // prévenir N km avant l'entretien
+CONFIG.SUIVI_URL_BASE        = "https://fadbazz-bot.github.io/dmc-livraisons/#/suivi/";
+CONFIG.SUIVI_VALIDITE_H      = 14;     // validité du lien à partir de « récupéré »
+CONFIG.SUIVI_APRES_LIVRAISON_H = 4;    // le lien reste ouvert N heures après la livraison (avis du client)
+CONFIG.SAUVEGARDES_GARDER    = 14;     // nombre de sauvegardes quotidiennes conservées
+CONFIG.FRONTEND_URL          = "https://fadbazz-bot.github.io/dmc-livraisons/";
+
+const COL_CTRL = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, DATE:5, TYPE:6, TS:7, KM:8, CARBURANT:9, ETAT:10, REMARQUE:11, FICHIERS:12, LAT:13, LON:14, CLIENT_ID:15 };
+const CTRL_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Date","Type","Ts","Km","Carburant","Etat","Remarque","Fichiers","Lat","Lon","ClientId"];
+const COL_PLEIN = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, TS:5, LITRES:6, MONTANT:7, KM:8, REMARQUE:9, CLIENT_ID:10 };
+const PLEIN_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Ts","Litres","MontantFCFA","Km","Remarque","ClientId"];
+const COL_VEH = { PLAQUE:1, LIBELLE:2, INTERVALLE_KM:3, DERNIER_KM:4, DERNIER_DATE:5, NOTES:6 };
+const VEH_HEADERS = ["Plaque","Libelle","IntervalleEntretienKm","DernierEntretienKm","DernierEntretienDate","Notes"];
+const COL_LIEN = { TOKEN:1, EXP_ID:2, CHAUFFEUR_ID:3, CREE_LE:4, EXPIRE_LE:5, REVOQUE:6, NOTE:7, COMMENTAIRE:8, AVIS_LE:9, VUES:10, DERNIERE_VUE:11 };
+const LIEN_HEADERS = ["Token","ExpId","ChauffeurId","CreeLe","ExpireLe","Revoque","Note","Commentaire","AvisLe","Vues","DerniereVue"];
+const ALERTE_HEADERS = ["Ts","Type","ChauffeurId","ExpId","Titre","Texte"];
+const CARBURANTS = ["plein", "3/4", "1/2", "1/4", "reserve"];
+const RESERVE_TYPES = { colis_abime: "Colis abîmé", manquant: "Marchandise manquante", refus_partiel: "Refus partiel du client", autre: "Autre réserve" };
+
+NC_TYPES.RESERVE_LIVRAISON = { label: "Réserve à la livraison (colis abîmé, manquant…)", actif: true };
+
+function ctrlSheet_()  { return chauffeurFeuille_("CONTROLES_VEHICULE", CTRL_HEADERS, [5]); }
+function pleinSheet_() { return chauffeurFeuille_("PLEINS_CARBURANT", PLEIN_HEADERS); }
+function vehSheet_()   { return chauffeurFeuille_("VEHICULES_FLOTTE", VEH_HEADERS, [5]); }
+function lienSheet_()  { return chauffeurFeuille_("SUIVI_CLIENT_LIENS", LIEN_HEADERS); }
+function alerteSheet_(){ return chauffeurFeuille_("ALERTES_FLOTTE", ALERTE_HEADERS); }
+function rows_(sh, cols) { return sh.getLastRow() > 1 ? sheetToObjects(sh, cols) : []; }
+function actifChauffeur_(c) { return c.ID && c.ACTIF !== false && String(c.ACTIF).toUpperCase() !== "FALSE"; }
+function dakarJour_(ms) { return Utilities.formatDate(new Date(ms === undefined ? Date.now() : ms), "Africa/Dakar", "yyyy-MM-dd"); }
+function esc_(s) { return String(s === undefined || s === null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"); }
+function chauffeurDe_(params) {
+  const u = ncUser_(params.acteurEmail);
+  const ch = chauffeurParEmail_(u.EMAIL);
+  if (!ch) throw new Error("Aucun chauffeur n'est rattaché à ce compte");
+  return { u: u, ch: ch };
+}
+
+// ── Alertes ────────────────────────────────────────────────────────────────────
+
+function destinatairesFlotte_() {
+  const l = rows_(getSheet("UTILISATEURS"), COL_USR)
+    .filter(function(u) { return u.ACTIF && u.EMAIL && u.ROLE === "chef_flotte"; }).map(function(u) { return String(u.EMAIL).toLowerCase(); });
+  if (CONFIG.EMAIL_ADMIN) l.push(String(CONFIG.EMAIL_ADMIN).toLowerCase());
+  return l.filter(function(x, i) { return l.indexOf(x) === i; });
+}
+
+const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
+  VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢" };
+
+/** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
+function alerteFlotte_(cle, type, titre, texte, opts) {
+  opts = opts || {};
+  const cache = CacheService.getScriptCache();
+  const k = "alf_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, cle)).substring(0, 22);
+  if (cache.get(k)) return false;
+  cache.put(k, "1", Math.min(opts.ttl || 21600, 21600));
+  try { alerteSheet_().appendRow([now(), type, opts.chauffeurId || "", opts.expId || "", titre, texte]); } catch (e) { console.error("alerte log : " + e.message); }
+  const emoji = ALERTE_EMOJI[type] || "🔔";
+  try { sendChatMessage({ text: emoji + " *" + titre + "*\n" + texte + "\n" + CONFIG.FRONTEND_URL + "#/flotte/carte" }); } catch (e) { console.error("alerte chat : " + e.message); }
+  try {
+    const to = destinatairesFlotte_();
+    if (to.length) GmailApp.sendEmail(to.join(","), "[DMC Flotte] " + titre, texte + "\n\n" + CONFIG.FRONTEND_URL + "#/flotte/carte\n\n— DMC Livraisons", { name: "DMC Livraisons" });
+  } catch (e) { console.error("alerte mail : " + e.message); }
+  return true;
+}
+
+function getAlertesFlotte(params) {
+  flotteAutorise_(params.acteurEmail);
+  const sh = alerteSheet_();
+  const n = Math.min(sh.getLastRow() - 1, 300);
+  if (n < 1) return { ok: true, alertes: [] };
+  const v = sh.getRange(sh.getLastRow() - n + 1, 1, n, 6).getValues().reverse().slice(0, 60);
+  const noms = {}; chauffeursCodes_().forEach(function(c) { if (c.ID) noms[c.ID] = c.NOM; });
+  return { ok: true, alertes: v.map(function(r) { return { at: iso_(r[0]), type: r[1], chauffeur: noms[r[2]] || "", expId: r[3], titre: r[4], texte: r[5] }; }) };
+}
+
+/** Derniers points d'un chauffeur sur « minutes » minutes (lit seulement la fin de la feuille du jour). */
+function gpsRecents_(code, minutes) {
+  const sh = gpsFeuilleJour_(Date.now(), false);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const n = Math.min(sh.getLastRow() - 1, 900);
+  const t1 = Date.now() - minutes * 60000;
+  return sh.getRange(sh.getLastRow() - n + 1, 1, n, 9).getValues()
+    .filter(function(r) { return String(r[1]).toUpperCase() === code && new Date(r[0]).getTime() >= t1; })
+    .map(function(r) { return { t: new Date(r[0]).getTime(), lat: Number(r[2]), lon: Number(r[3]) }; })
+    .sort(function(a, b) { return a.t - b.t; });
+}
+
+/** Déclencheur toutes les 5 minutes : surveille les chauffeurs en journée. */
+function surveillerChauffeurs() {
+  const d = new Date(), hDec = d.getUTCHours() + d.getUTCMinutes() / 60;
+  if (hDec < 6 || hDec > 21) return { ok: true, ignore: true };
+  const aujourd = dakarJour_();
+  const chs = chauffeursCodes_().filter(actifChauffeur_);
+  const jr = {}; rows_(journeeSheet_(), COL_JOURNEE).forEach(function(j) { if (toIsoDate_(j.DATE) === aujourd) jr[j.CHAUFFEUR_ID] = j; });
+  const miss = rows_(misSheet_(), COL_MIS);
+  const cmds = getCmdsCache();
+  const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP);
+  const suivis = {}; rows_(getSheet("SUIVI_LIVRAISON_INTERNE"), COL_SUIVI_FLOTTE).forEach(function(s) { suivis[s.EXP_ID] = s; });
+  let nb = 0;
+  chs.forEach(function(c) {
+    const code = String(c.CODE_GPS).toUpperCase(), j = jr[c.ID];
+    const actif = !!(j && j.DEBUT && !j.FIN);
+    if (!j && hDec >= CONFIG.JOURNEE_HEURE_MAX) {
+      const attrib = exps.filter(function(e) {
+        const s = suivis[e.ID] || {};
+        return e.MODE_LIVRAISON === "interne" && e.CHAUFFEUR_FLOTTE_ID === c.ID && !e.ARCHIVED_AT && toIsoDate_(e.DATE_LIVRAISON_PREVUE) === aujourd && (!s.ETAT || s.ETAT === "en_attente");
+      }).length;
+      if (attrib > 0 && alerteFlotte_("jnd_" + c.ID + aujourd, "JOURNEE_NON_DEMARREE", "Journée non démarrée — " + c.NOM,
+        c.NOM + " (" + c.PLAQUE + ") a " + attrib + " livraison(s) attribuée(s) aujourd'hui mais n'a pas démarré sa journée.", { chauffeurId: c.ID, ttl: 21600 })) nb++;
+    }
+    if (!actif) return;
+    const pos = gpsDernierePosition_(code), age = pos ? Math.round((Date.now() - pos.ts) / 60000) : null;
+    if (age === null || age > CONFIG.GPS_SILENCE_ALERTE_MIN) {
+      if (alerteFlotte_("gps_" + c.ID, "GPS_COUPE", "Suivi GPS coupé — " + c.NOM,
+        c.NOM + " (" + c.PLAQUE + ") est en journée mais aucune position n'est reçue" + (age === null ? " aujourd'hui." : " depuis " + age + " min.") + " Vérifier que Traccar Client est démarré.", { chauffeurId: c.ID, ttl: 3600 })) nb++;
+    } else if (pos.batt && pos.batt <= CONFIG.BATTERIE_ALERTE) {
+      if (alerteFlotte_("bat_" + c.ID + aujourd, "BATTERIE", "Batterie faible — " + c.NOM, "L'appareil de " + c.NOM + " est à " + Math.round(pos.batt) + " % : le suivi va s'arrêter.", { chauffeurId: c.ID, ttl: 10800 })) nb++;
+    }
+    const enRoute = miss.filter(function(m) { return m.CHAUFFEUR_ID === c.ID && m.STATUT === "recupere"; });
+    if (enRoute.length && pos && age <= CONFIG.GPS_SILENCE_ALERTE_MIN) {
+      const pts = gpsRecents_(code, CONFIG.ARRET_ALERTE_MIN + 2);
+      if (pts.length >= 3 && pts[0].t <= Date.now() - (CONFIG.ARRET_ALERTE_MIN - 3) * 60000 &&
+          pts.every(function(p) { return gpsDistM_(p.lat, p.lon, pts[pts.length - 1].lat, pts[pts.length - 1].lon) < 60; })) {
+        if (alerteFlotte_("arret_" + c.ID + "_" + Math.floor(Date.now() / 3600000), "ARRET_PROLONGE", "Arrêt prolongé — " + c.NOM,
+          c.NOM + " est immobile depuis plus de " + CONFIG.ARRET_ALERTE_MIN + " min avec " + enRoute.length + " livraison(s) en cours.", { chauffeurId: c.ID, ttl: 3600 })) nb++;
+      }
+    }
+    enRoute.forEach(function(m) {
+      const dur = (Date.now() - new Date(m.T_RECUPERE).getTime()) / 60000;
+      if (dur > CONFIG.TRAJET_ALERTE_MIN) {
+        const e = exps.find(function(x) { return x.ID === m.EXP_ID; }) || {}, cm = cmds[e.CMD_ID] || {};
+        if (alerteFlotte_("tl_" + m.EXP_ID, "TRAJET_LONG", "Livraison très longue — " + (cm.NOM_CLIENT || c.NOM),
+          c.NOM + " a récupéré la marchandise de " + (cm.NOM_CLIENT || "?") + " il y a " + Math.round(dur) + " min et n'est pas encore arrivé.", { chauffeurId: c.ID, expId: m.EXP_ID, ttl: 21600 })) nb++;
+      }
+    });
+  });
+  if (!CacheService.getScriptCache().get("entretien_" + aujourd)) { CacheService.getScriptCache().put("entretien_" + aujourd, "1", 21600); try { verifierEntretiens_(); } catch (e) { console.error("entretiens : " + e.message); } }
+  return { ok: true, alertes: nb };
+}
+
+// ── Véhicules : contrôle départ/retour, carburant, kilométrage, entretien ─────
+
+function sousDossier_(parent, nom) {
+  const it = parent.getFoldersByName(nom);
+  if (it.hasNext()) return it.next();
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try { const it2 = parent.getFoldersByName(nom); return it2.hasNext() ? it2.next() : parent.createFolder(nom); } finally { lock.releaseLock(); }
+}
+function photoLigneAjouter_(expId, type, file, folder, nom, email, acteurNom) {
+  getSheet("PHOTOS_CHARGEMENT").appendRow([genId(), expId, type, file.getId(), file.getUrl(), folder.getId(), folder.getUrl(), nom, email || "", acteurNom || "", now(), ""]);
+  _photosIndexCache = null;
+}
+function vehiculePhotoSave_(ch, ctrlId, dataUrl, n, u) {
+  const s = String(dataUrl), comma = s.indexOf(",");
+  if (comma < 0 || s.indexOf("data:image/") !== 0) throw new Error("Image invalide");
+  const mime = s.substring(5, s.indexOf(";")) || "image/jpeg";
+  const bytes = Utilities.base64Decode(s.substring(comma + 1));
+  if (bytes.length < 1000) throw new Error("Image vide ou corrompue");
+  const racine = getPhotosRootFolder_();
+  const dossier = sousDossier_(sousDossier_(sousDossier_(racine, "VEHICULES"), safeDriveName_(ch.PLAQUE || "SANS_PLAQUE", 20)), Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM"));
+  const nom = safeDriveName_(ch.PLAQUE, 20) + "_" + dakarJour_() + "_" + ctrlId + "_" + ("0" + n).slice(-2) + "." + (mime.indexOf("png") >= 0 ? "png" : "jpg");
+  const f = dossier.createFile(Utilities.newBlob(bytes, mime, nom));
+  photoLigneAjouter_("VEH:" + ctrlId, "controle_vehicule", f, dossier, nom, u.EMAIL, u.NOM);
+  return f.getId();
+}
+function odometreDernier_(plaque) {
+  let max = 0;
+  rows_(ctrlSheet_(), COL_CTRL).forEach(function(c) { if (c.PLAQUE === plaque && Number(c.KM) > max) max = Number(c.KM); });
+  rows_(pleinSheet_(), COL_PLEIN).forEach(function(c) { if (c.PLAQUE === plaque && Number(c.KM) > max) max = Number(c.KM); });
+  return max;
+}
+
+/** Contrôle du véhicule au départ ou au retour (kilométrage, carburant, état, photos). */
+function chauffeurControleVehicule(params) {
+  const c = chauffeurDe_(params), u = c.u, ch = c.ch;
+  const type = params.type === "retour" ? "retour" : "depart";
+  const km = Number(params.km), carb = String(params.carburant || "");
+  if (!isFinite(km) || km <= 0) throw new Error("Indiquez le kilométrage du compteur");
+  if (CARBURANTS.indexOf(carb) === -1) throw new Error("Indiquez le niveau de carburant");
+  const etat = ["ok", "dommage", "probleme"].indexOf(params.etat) !== -1 ? params.etat : "ok";
+  const remarque = String(params.remarque || "").trim().substring(0, 400);
+  if (etat !== "ok" && remarque.length < 5) throw new Error("Décrivez le dommage ou le problème");
+  const photos = Array.isArray(params.photos) ? params.photos : [];
+  if (photos.length < 1) throw new Error("Au moins une photo du véhicule est obligatoire");
+  if (photos.length > 8) throw new Error("Maximum 8 photos");
+  const sh = ctrlSheet_();
+  const clientId = String(params.clientId || "");
+  if (clientId && rows_(sh, COL_CTRL).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
+  const dernier = odometreDernier_(ch.PLAQUE);
+  const id = genId(), ids = [];
+  photos.forEach(function(d, i) { ids.push(vehiculePhotoSave_(ch, id, d, i + 1, u)); });
+  const pos = params.position || {};
+  sh.appendRow([id, ch.ID, ch.NOM, ch.PLAQUE, dakarJour_(), type, now(), km, carb, etat, remarque, ids.join(","),
+    isFinite(+pos.lat) ? +pos.lat : "", isFinite(+pos.lon) ? +pos.lon : "", clientId]);
+  if (etat !== "ok") alerteFlotte_("veh_" + id, "VEHICULE", (etat === "dommage" ? "Dommage" : "Problème") + " signalé — " + ch.PLAQUE, ch.NOM + " (" + ch.PLAQUE + ", contrôle " + type + ") : " + remarque, { chauffeurId: ch.ID, ttl: 21600 });
+  if (dernier > 0 && km < dernier - 5) alerteFlotte_("km_" + id, "KM_INCOHERENT", "Kilométrage incohérent — " + ch.PLAQUE, ch.NOM + " a saisi " + km + " km alors que le dernier relevé de " + ch.PLAQUE + " est " + dernier + " km.", { chauffeurId: ch.ID, ttl: 21600 });
+  return { ok: true, id: id };
+}
+
+function chauffeurPlein(params) {
+  const c = chauffeurDe_(params), ch = c.ch;
+  const litres = Number(params.litres), montant = Number(params.montant), km = Number(params.km);
+  if (!isFinite(litres) || litres <= 0 || litres > 400) throw new Error("Nombre de litres invalide");
+  if (!isFinite(montant) || montant < 0) throw new Error("Montant invalide");
+  if (!isFinite(km) || km <= 0) throw new Error("Indiquez le kilométrage du compteur");
+  const sh = pleinSheet_(), clientId = String(params.clientId || "");
+  if (clientId && rows_(sh, COL_PLEIN).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
+  sh.appendRow([genId(), ch.ID, ch.NOM, ch.PLAQUE, now(), litres, montant, km, String(params.remarque || "").substring(0, 200), clientId]);
+  return { ok: true };
+}
+
+/** Pour l'écran du chauffeur : dernier contrôle et dernier relevé de son véhicule. */
+function getEtatVehiculeChauffeur(params) {
+  const c = chauffeurDe_(params), ch = c.ch, auj = dakarJour_();
+  const cs = rows_(ctrlSheet_(), COL_CTRL).filter(function(x) { return x.CHAUFFEUR_ID === ch.ID && toIsoDate_(x.DATE) === auj; });
+  return { ok: true, plaque: ch.PLAQUE, dernierKm: odometreDernier_(ch.PLAQUE),
+    departFait: cs.some(function(x) { return x.TYPE === "depart"; }), retourFait: cs.some(function(x) { return x.TYPE === "retour"; }) };
+}
+
+function getVehiculesFlotte(params) {
+  flotteAutorise_(params.acteurEmail);
+  return vehiculesRapport_(params);
+}
+function vehiculesRapport_(params) {
+  const fin = params.dateFin || dakarJour_(), debut = params.dateDebut || dakarJour_(Date.now() - 29 * 86400000);
+  const dans = function(d) { const x = toIsoDate_(d); return x >= debut && x <= fin; };
+  const chs = chauffeursCodes_().filter(function(c) { return c.ID && c.PLAQUE; });
+  const veh = {}; rows_(vehSheet_(), COL_VEH).forEach(function(v) { veh[String(v.PLAQUE).toUpperCase()] = v; });
+  const plaques = []; chs.forEach(function(c) { const p = String(c.PLAQUE).toUpperCase(); if (plaques.indexOf(p) === -1) plaques.push(p); });
+  Object.keys(veh).forEach(function(p) { if (plaques.indexOf(p) === -1) plaques.push(p); });
+  const jours = rows_(journeeSheet_(), COL_JOURNEE).filter(function(j) { return dans(j.DATE); });
+  const ctrls = rows_(ctrlSheet_(), COL_CTRL), pleins = rows_(pleinSheet_(), COL_PLEIN);
+  const liste = plaques.map(function(p) {
+    const ids = chs.filter(function(c) { return String(c.PLAQUE).toUpperCase() === p; });
+    const kmGps = Math.round(jours.filter(function(j) { return ids.some(function(c) { return c.ID === j.CHAUFFEUR_ID; }); }).reduce(function(a, j) { return a + (Number(j.KM_REEL) || 0); }, 0) * 10) / 10;
+    const rel = []; ctrls.concat(pleins).forEach(function(r) { if (String(r.PLAQUE).toUpperCase() === p && Number(r.KM) > 0) rel.push({ d: toIsoDate_(r.DATE || r.TS), km: Number(r.KM) }); });
+    const relP = rel.filter(function(r) { return r.d >= debut && r.d <= fin; });
+    const dernierKm = rel.reduce(function(a, r) { return Math.max(a, r.km); }, 0);
+    const kmCompteur = relP.length >= 2 ? Math.max.apply(null, relP.map(function(r) { return r.km; })) - Math.min.apply(null, relP.map(function(r) { return r.km; })) : null;
+    const pp = pleins.filter(function(x) { return String(x.PLAQUE).toUpperCase() === p && dans(x.TS); });
+    const litres = pp.reduce(function(a, x) { return a + Number(x.LITRES || 0); }, 0), montant = pp.reduce(function(a, x) { return a + Number(x.MONTANT || 0); }, 0);
+    const base = kmCompteur !== null && kmCompteur > 0 ? kmCompteur : (kmGps > 0 ? kmGps : null);
+    const v = veh[p] || {}, inter = Number(v.INTERVALLE_KM) || 0, dKm = Number(v.DERNIER_KM) || 0;
+    let entretien = { statut: "inconnu", intervalleKm: inter || null, dernierKm: dKm || null, dernierDate: v.DERNIER_DATE ? toIsoDate_(v.DERNIER_DATE) : null, restantKm: null };
+    if (inter && dKm && dernierKm) {
+      const rest = dKm + inter - dernierKm;
+      entretien.restantKm = rest; entretien.statut = rest < 0 ? "depasse" : rest <= CONFIG.ENTRETIEN_ALERTE_KM ? "bientot" : "ok";
+    }
+    const cp = ctrls.filter(function(x) { return String(x.PLAQUE).toUpperCase() === p && dans(x.DATE); });
+    return { plaque: p, libelle: v.LIBELLE || "", chauffeurs: ids.map(function(c) { return c.NOM; }), kmGps: kmGps, kmCompteur: kmCompteur, dernierKm: dernierKm || null,
+      litres: Math.round(litres * 10) / 10, montant: Math.round(montant), pleins: pp.length,
+      consoL100: base && litres > 0 ? Math.round(litres / base * 1000) / 10 : null, coutKm: base && montant > 0 ? Math.round(montant / base) : null,
+      entretien: entretien, controles: { departs: cp.filter(function(x) { return x.TYPE === "depart"; }).length, retours: cp.filter(function(x) { return x.TYPE === "retour"; }).length, anomalies: cp.filter(function(x) { return x.ETAT !== "ok"; }).length } };
+  });
+  return { ok: true, dateDebut: debut, dateFin: fin, vehicules: liste };
+}
+
+function updateVehiculeFlotte(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
+  const p = String(params.plaque || "").trim().toUpperCase();
+  if (!p) throw new Error("Plaque requise");
+  const sh = vehSheet_(), ex = rows_(sh, COL_VEH).find(function(v) { return String(v.PLAQUE).toUpperCase() === p; });
+  const val = function(x, def) { return x === undefined || x === "" || x === null ? def : x; };
+  if (ex) {
+    if (params.libelle !== undefined) sh.getRange(ex._row, COL_VEH.LIBELLE).setValue(String(params.libelle));
+    if (params.intervalleKm !== undefined) sh.getRange(ex._row, COL_VEH.INTERVALLE_KM).setValue(Number(params.intervalleKm) || "");
+    if (params.dernierEntretienKm !== undefined) sh.getRange(ex._row, COL_VEH.DERNIER_KM).setValue(Number(params.dernierEntretienKm) || "");
+    if (params.dernierEntretienDate !== undefined) { const c = sh.getRange(ex._row, COL_VEH.DERNIER_DATE); c.setNumberFormat("@"); c.setValue(String(params.dernierEntretienDate)); }
+  } else {
+    sh.appendRow([p, String(val(params.libelle, "")), Number(params.intervalleKm) || "", Number(params.dernierEntretienKm) || "", String(val(params.dernierEntretienDate, "")), ""]);
+  }
+  return { ok: true };
+}
+
+function verifierEntretiens_() {
+  const v = vehiculesRapport_({}).vehicules;
+  v.forEach(function(x) {
+    if (x.entretien.statut === "depasse" || x.entretien.statut === "bientot") {
+      alerteFlotte_("ent_" + x.plaque + "_" + x.entretien.dernierKm, "ENTRETIEN", "Entretien " + (x.entretien.statut === "depasse" ? "dépassé" : "à prévoir") + " — " + x.plaque,
+        x.plaque + " : " + (x.entretien.statut === "depasse" ? "entretien dépassé de " + Math.abs(x.entretien.restantKm) + " km" : "entretien dans " + x.entretien.restantKm + " km") + " (compteur " + x.dernierKm + " km).", { ttl: 21600 });
+    }
+  });
+}
+
+function getControlesVehicules(params) {
+  flotteAutorise_(params.acteurEmail);
+  const fin = params.dateFin || dakarJour_(), debut = params.dateDebut || dakarJour_(Date.now() - 6 * 86400000);
+  const l = rows_(ctrlSheet_(), COL_CTRL).filter(function(c) { const d = toIsoDate_(c.DATE); return d >= debut && d <= fin && (!params.plaque || String(c.PLAQUE).toUpperCase() === String(params.plaque).toUpperCase()); })
+    .sort(function(a, b) { return new Date(b.TS).getTime() - new Date(a.TS).getTime(); }).slice(0, 200);
+  return { ok: true, controles: l.map(function(c) { return { id: c.ID, chauffeur: c.CHAUFFEUR_NOM, plaque: c.PLAQUE, date: toIsoDate_(c.DATE), type: c.TYPE, at: iso_(c.TS), km: Number(c.KM), carburant: c.CARBURANT, etat: c.ETAT, remarque: c.REMARQUE,
+    fichiers: String(c.FICHIERS || "").split(",").filter(Boolean), lat: c.LAT === "" ? null : Number(c.LAT), lon: c.LON === "" ? null : Number(c.LON) }; }) };
+}
+
+// ── Tournée : ordre conseillé des livraisons ───────────────────────────────────
+
+function getTourneeOptimale(params) {
+  const c = chauffeurDe_(params), ch = c.ch;
+  const data = getMissionsChauffeur(params);
+  const ms = data.missions.filter(function(m) { return m.statut === "a_recuperer" || m.statut === "recupere"; });
+  const loc = ms.filter(function(m) { return m.point; }), sans = ms.filter(function(m) { return !m.point; });
+  if (loc.length < 2) return { ok: true, ordre: ms.map(function(m) { return { expId: m.expId, client: m.client }; }), message: "Il faut au moins 2 livraisons localisées pour calculer un ordre conseillé." };
+  const pos = gpsDernierePosition_(String(ch.CODE_GPS).toUpperCase());
+  const origine = pos && Date.now() - pos.ts < 3600000 ? { lat: pos.lat, lon: pos.lon } : { lat: loc[0].point.lat, lon: loc[0].point.lon };
+  let loin = 0, iLoin = 0;
+  loc.forEach(function(m, i) { const d = gpsDistM_(origine.lat, origine.lon, m.point.lat, m.point.lon); if (d > loin) { loin = d; iLoin = i; } });
+  const dest = loc[iLoin], milieu = loc.filter(function(_, i) { return i !== iLoin; });
+  const trajet = function(wps, optimiser, destination) {
+    const f = Maps.newDirectionFinder().setOrigin(origine.lat, origine.lon).setDestination(destination.point.lat, destination.point.lon).setMode(Maps.DirectionFinder.Mode.DRIVING);
+    if (wps.length) { f.setOptimizeWaypoints(!!optimiser); wps.forEach(function(w) { f.addWaypoint(w.point.lat + "," + w.point.lon); }); }
+    const r = f.getDirections();
+    if (!r.routes || !r.routes[0]) throw new Error("Itinéraire introuvable");
+    return r.routes[0];
+  };
+  const tot = function(rt) { return { km: Math.round(rt.legs.reduce(function(a, l) { return a + l.distance.value; }, 0) / 100) / 10, min: Math.round(rt.legs.reduce(function(a, l) { return a + l.duration.value; }, 0) / 60) }; };
+  const opt = trajet(milieu, true, dest);
+  const ordreIdx = opt.waypoint_order && opt.waypoint_order.length ? opt.waypoint_order : milieu.map(function(_, i) { return i; });
+  const seq = ordreIdx.map(function(i) { return milieu[i]; }).concat([dest]);
+  const naifDest = loc[loc.length - 1], naif = trajet(loc.slice(0, -1), false, naifDest);
+  const a = tot(opt), b = tot(naif);
+  return { ok: true, ordre: seq.concat(sans).map(function(m, i) { const leg = opt.legs[i]; return { expId: m.expId, client: m.client, kmEtape: leg && i < seq.length ? Math.round(leg.distance.value / 100) / 10 : null, minEtape: leg && i < seq.length ? Math.round(leg.duration.value / 60) : null }; }),
+    kmOptimal: a.km, minOptimal: a.min, kmActuel: b.km, minActuel: b.min, gainKm: Math.round((b.km - a.km) * 10) / 10, gainMin: b.min - a.min,
+    nonLocalisees: sans.length };
+}
+
+// ── Réserves à la livraison ────────────────────────────────────────────────────
+
+function reserveEnregistrer_(e, ch, u, params) {
+  const r = params.reserve;
+  if (!r || !r.type) return "";
+  if (!RESERVE_TYPES[r.type]) throw new Error("Type de réserve inconnu");
+  const desc = String(r.description || "").trim();
+  if (desc.length < 5) throw new Error("Décrivez la réserve (colis concernés, quantité…)");
+  const ph = Array.isArray(params.photosReserve) ? params.photosReserve : [];
+  if (!ph.length) throw new Error("Une photo de la réserve est obligatoire");
+  ph.forEach(function(d) { savePhotoToDrive_(e, d, "reserve_livraison", u.EMAIL, u.NOM); });
+  const cm = getCmdsCache()[e.CMD_ID] || {};
+  const detail = RESERVE_TYPES[r.type] + " — " + desc + " (déclaré par le chauffeur " + ch.NOM + ")";
+  try { ncOuvrir_("RESERVE_LIVRAISON", e, detail); } catch (err) { console.error("NC réserve : " + err.message); }
+  alerteFlotte_("res_" + e.ID, "RESERVE", "Réserve à la livraison — " + (cm.NOM_CLIENT || ""), ch.NOM + " : " + detail, { chauffeurId: ch.ID, expId: e.ID, ttl: 21600 });
+  return RESERVE_TYPES[r.type] + " : " + desc;
+}
+
+// ── Bon de livraison PDF ───────────────────────────────────────────────────────
+
+function bonLivraisonPdf_(expId, envoyer) {
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === expId; });
+  const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === expId; });
+  if (!e || !m || m.STATUT !== "livre") throw new Error("Livraison non terminée");
+  const cm = getCmdsCache()[e.CMD_ID] || {};
+  const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
+  const ch = chauffeursCodes_().find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {};
+  const phs = rows_(getSheet("PHOTOS_CHARGEMENT"), COL_PHC).filter(function(r) { return r.EXP_ID === expId && !r.SUPPRIME && ["livraison_client", "signature", "reserve_livraison"].indexOf(r.TYPE) !== -1; });
+  const img = function(r) { try { const b = DriveApp.getFileById(r.FILE_ID).getBlob(); return "data:" + b.getContentType() + ";base64," + Utilities.base64Encode(b.getBytes()); } catch (x) { return ""; } };
+  const fmt = function(v) { return v ? Utilities.formatDate(new Date(v), "Africa/Dakar", "dd/MM/yyyy HH:mm") : "—"; };
+  const photos = phs.filter(function(r) { return r.TYPE === "livraison_client"; }).slice(0, 4).map(img).filter(Boolean);
+  const sig = phs.filter(function(r) { return r.TYPE === "signature"; }).slice(-1).map(img)[0] || "";
+  const resPh = phs.filter(function(r) { return r.TYPE === "reserve_livraison"; }).slice(0, 2).map(img).filter(Boolean);
+  const num = e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "";
+  const html = '<html><body style="font-family:Arial,sans-serif;font-size:12px;color:#1e293b;margin:0">' +
+    '<div style="background:#1a3a5c;color:#fff;padding:16px 22px"><div style="font-size:20px;font-weight:bold">DMC Sénégal — Bon de livraison</div><div style="opacity:.8">Preuve de livraison électronique</div></div>' +
+    '<div style="padding:18px 22px"><table style="width:100%;border-collapse:collapse">' +
+    [["Commande NAV", num], ["Client", cm.NOM_CLIENT || ""], ["Adresse", client ? client.LIEU_LIVRAISON : ""], ["Livré le", fmt(m.T_LIVRE)], ["Arrivée chez le client", fmt(m.T_ARRIVE)], ["Marchandise récupérée", fmt(m.T_RECUPERE)],
+     ["Chauffeur / véhicule", (ch.NOM || "") + " — " + (ch.PLAQUE || "")], ["Position de livraison", (m.LIV_LAT !== "" ? Number(m.LIV_LAT).toFixed(5) + ", " + Number(m.LIV_LON).toFixed(5) : "—") + (m.LIV_DIST_M !== "" ? " (à " + m.LIV_DIST_M + " m de l'adresse du client)" : "")],
+     ["Reçu par", m.SIGNATAIRE || "—"], ["Réserves", m.RESERVES || "Aucune"]].map(function(r) {
+      return '<tr><td style="padding:5px 8px;border-bottom:1px solid #e2e8f0;width:34%;color:#64748b">' + esc_(r[0]) + '</td><td style="padding:5px 8px;border-bottom:1px solid #e2e8f0;font-weight:bold">' + esc_(r[1]) + '</td></tr>'; }).join("") +
+    '</table>' +
+    (photos.length ? '<h3 style="margin:18px 0 6px">Marchandise livrée</h3>' + photos.map(function(p) { return '<img src="' + p + '" style="width:48%;margin:0 1% 8px 0;border:1px solid #cbd5e1"/>'; }).join("") : "") +
+    (resPh.length ? '<h3 style="margin:14px 0 6px;color:#b45309">Photos des réserves</h3>' + resPh.map(function(p) { return '<img src="' + p + '" style="width:48%;margin:0 1% 8px 0;border:1px solid #fcd34d"/>'; }).join("") : "") +
+    '<h3 style="margin:14px 0 6px">Signature du client</h3>' + (sig ? '<img src="' + sig + '" style="height:110px;border:1px solid #cbd5e1"/>' : '<div style="color:#b45309">Livraison enregistrée sans signature.</div>') +
+    '<div style="margin-top:22px;font-size:10px;color:#94a3b8">Document généré automatiquement par DMC Livraisons le ' + fmt(Date.now()) + '. Référence ' + esc_(expId) + '.</div></div></body></html>';
+  const nom = "BL_" + safeDriveName_(String(num).split(/[\/,]/)[0] || expId, 30) + "_" + dakarJour_(new Date(m.T_LIVRE).getTime()) + ".pdf";
+  const pdf = Utilities.newBlob(html, "text/html", "bon.html").getAs("application/pdf").setName(nom);
+  const dossier = getExpPhotosFolder_(e), f = dossier.createFile(pdf);
+  photoLigneAjouter_(expId, "bl_pdf", f, dossier, nom, "", "Système");
+  misSheet_().getRange(m._row, COL_MIS.BL_FILE_ID).setValue(f.getId());
+  if (envoyer) {
+    const dest = [cm.COMMERCIAL_EMAIL];
+    if (client && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(client.EMAIL || ""))) dest.push(String(client.EMAIL).trim());
+    const to = dest.filter(Boolean).filter(function(x, i, a) { return a.indexOf(x) === i; });
+    if (to.length) GmailApp.sendEmail(to.join(","), "[DMC] Bon de livraison — " + (cm.NOM_CLIENT || "") + " — " + num,
+      "Bonjour,\n\nVeuillez trouver ci-joint le bon de livraison électronique de la commande " + num + " (" + (cm.NOM_CLIENT || "") + "), livrée le " + fmt(m.T_LIVRE) + ".\n\nCordialement,\nDMC Sénégal", { attachments: [pdf], name: "DMC Livraisons" });
+  }
+  return f.getId();
+}
+
+function regenererBonLivraison(params) {
+  flotteAutorise_(params.acteurEmail);
+  return { ok: true, fileId: bonLivraisonPdf_(String(params.expId || ""), params.envoyer === true || params.envoyer === "true") };
+}
+
+// ── Lien de suivi pour le client ───────────────────────────────────────────────
+
+function lienSuiviCreer_(expId, chauffeurId) {
+  const sh = lienSheet_();
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const ex = rows_(sh, COL_LIEN).filter(function(l) { return l.EXP_ID === expId && !(l.REVOQUE === true || String(l.REVOQUE).toUpperCase() === "TRUE"); }).pop();
+    const expire = new Date(Date.now() + CONFIG.SUIVI_VALIDITE_H * 3600000).toISOString();
+    if (ex) { sh.getRange(ex._row, COL_LIEN.EXPIRE_LE).setValue(expire); return ex.TOKEN; }
+    const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "").substring(0, 26);
+    sh.appendRow([token, expId, chauffeurId, now(), expire, false, "", "", "", 0, ""]);
+    return token;
+  } finally { lock.releaseLock(); }
+}
+function lienSuiviFermer_(expId) {
+  const sh = lienSheet_(), l = rows_(sh, COL_LIEN).filter(function(x) { return x.EXP_ID === expId; }).pop();
+  if (l) sh.getRange(l._row, COL_LIEN.EXPIRE_LE).setValue(new Date(Date.now() + CONFIG.SUIVI_APRES_LIVRAISON_H * 3600000).toISOString());
+}
+
+function getLienSuivi(params) {
+  const u = ncUser_(params.acteurEmail), expId = String(params.expId || "");
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === expId; });
+  if (!e) throw new Error("Livraison introuvable");
+  const ch = chauffeurParEmail_(u.EMAIL);
+  if (!(ch && e.CHAUFFEUR_FLOTTE_ID === ch.ID)) flotteAutorise_(params.acteurEmail);
+  const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === expId; });
+  if (!m || ["recupere", "arrive", "livre"].indexOf(m.STATUT) === -1) throw new Error("Le lien est créé quand le chauffeur a récupéré la marchandise");
+  const token = lienSuiviCreer_(expId, m.CHAUFFEUR_ID);
+  const l = rows_(lienSheet_(), COL_LIEN).find(function(x) { return x.TOKEN === token; });
+  const cm = getCmdsCache()[e.CMD_ID] || {};
+  const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
+  const url = CONFIG.SUIVI_URL_BASE + token;
+  return { ok: true, url: url, expireLe: iso_(l.EXPIRE_LE), telephone: client ? String(client.TELEPHONE || "") : "", client: cm.NOM_CLIENT || "",
+    message: "Bonjour, votre livraison DMC est en route. Suivez le véhicule en direct : " + url };
+}
+function revoquerLienSuivi(params) {
+  flotteAutorise_(params.acteurEmail);
+  const sh = lienSheet_(); let n = 0;
+  rows_(sh, COL_LIEN).forEach(function(l) { if (l.EXP_ID === String(params.expId || "")) { sh.getRange(l._row, COL_LIEN.REVOQUE).setValue(true); n++; } });
+  return { ok: true, liensRevoques: n };
+}
+
+/** PUBLIC : page de suivi du client (aucune connexion, accès par jeton expirable). */
+function getSuiviClient(params) {
+  const token = String(params.token || "");
+  if (!/^[a-f0-9]{20,40}$/.test(token)) return { ok: false, motif: "invalide" };
+  const sh = lienSheet_(), l = rows_(sh, COL_LIEN).find(function(x) { return x.TOKEN === token; });
+  if (!l) return { ok: false, motif: "invalide" };
+  if (l.REVOQUE === true || String(l.REVOQUE).toUpperCase() === "TRUE") return { ok: false, motif: "revoque" };
+  if (Date.now() > new Date(l.EXPIRE_LE).getTime()) return { ok: false, motif: "expire" };
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === l.EXP_ID; });
+  const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === l.EXP_ID; });
+  if (!e || !m) return { ok: false, motif: "invalide" };
+  const cm = getCmdsCache()[e.CMD_ID] || {};
+  const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
+  const ch = chauffeursCodes_().find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {};
+  const cache = CacheService.getScriptCache();
+  if (!cache.get("vu_" + token)) { cache.put("vu_" + token, "1", 1800); try { sh.getRange(l._row, COL_LIEN.VUES, 1, 1).setValue((Number(l.VUES) || 0) + 1); sh.getRange(l._row, COL_LIEN.DERNIERE_VUE).setValue(now()); } catch (x) {} }
+  const enRoute = m.STATUT === "recupere" || m.STATUT === "arrive";
+  const pt = pointClient_(client);
+  const dest = pt ? { lat: pt.lat, lon: pt.lon } : (m.ARR_LAT !== "" ? { lat: Number(m.ARR_LAT), lon: Number(m.ARR_LON) } : null);
+  let position = null, eta = null;
+  if (enRoute && ch.CODE_GPS) {
+    const p = gpsDernierePosition_(String(ch.CODE_GPS).toUpperCase());
+    if (p && Date.now() - p.ts < 20 * 60000) position = { lat: p.lat, lon: p.lon, ageSec: Math.round((Date.now() - p.ts) / 1000) };
+    if (position && dest && m.STATUT === "recupere") {
+      let ec = null; try { ec = JSON.parse(cache.get("eta_" + token) || "null"); } catch (x) {}
+      if (!ec || gpsDistM_(ec.lat, ec.lon, position.lat, position.lon) > 400 || Date.now() - ec.t > 120000) {
+        try {
+          const r = Maps.newDirectionFinder().setOrigin(position.lat, position.lon).setDestination(dest.lat, dest.lon).setMode(Maps.DirectionFinder.Mode.DRIVING).getDirections();
+          const leg = r.routes[0].legs[0];
+          ec = { t: Date.now(), lat: position.lat, lon: position.lon, min: Math.max(1, Math.round(leg.duration.value / 60)), km: Math.round(leg.distance.value / 100) / 10 };
+          cache.put("eta_" + token, JSON.stringify(ec), 300);
+        } catch (x) { ec = null; }
+      }
+      if (ec) eta = { minutes: ec.min, km: ec.km };
+    }
+  }
+  const prenom = String(ch.NOM || "").trim().split(/\s+/)[0] || "";
+  return { ok: true, client: cm.NOM_CLIENT || "", numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", statut: m.STATUT,
+    etapes: { recupere: iso_(m.T_RECUPERE), arrive: iso_(m.T_ARRIVE), livre: iso_(m.T_LIVRE), echec: iso_(m.T_ECHEC) },
+    chauffeur: { prenom: prenom, plaque: ch.PLAQUE || "" }, position: position, destination: dest, eta: eta,
+    echecMotif: m.STATUT === "echec" ? "La livraison n'a pas pu être effectuée. Notre équipe va vous recontacter." : "",
+    avis: l.NOTE ? { note: Number(l.NOTE) } : null, expireLe: iso_(l.EXPIRE_LE) };
+}
+
+/** PUBLIC : avis du client après la livraison. */
+function avisClient(params) {
+  const token = String(params.token || ""), note = parseInt(params.note, 10);
+  if (!/^[a-f0-9]{20,40}$/.test(token)) throw new Error("Lien invalide");
+  if (!(note >= 1 && note <= 5)) throw new Error("Note invalide");
+  const sh = lienSheet_(), l = rows_(sh, COL_LIEN).find(function(x) { return x.TOKEN === token; });
+  if (!l || Date.now() > new Date(l.EXPIRE_LE).getTime()) throw new Error("Ce lien a expiré");
+  const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === l.EXP_ID; });
+  if (!m || m.STATUT !== "livre") throw new Error("L'avis est possible une fois la livraison effectuée");
+  if (l.NOTE) throw new Error("Merci, votre avis a déjà été enregistré");
+  const com = String(params.commentaire || "").trim().substring(0, 400);
+  sh.getRange(l._row, COL_LIEN.NOTE, 1, 1).setValue(note);
+  sh.getRange(l._row, COL_LIEN.COMMENTAIRE).setValue(com);
+  sh.getRange(l._row, COL_LIEN.AVIS_LE).setValue(now());
+  if (note <= 2) {
+    const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === l.EXP_ID; }) || {}, cm = getCmdsCache()[e.CMD_ID] || {};
+    alerteFlotte_("avis_" + token, "AVIS_NEGATIF", "Avis client négatif (" + note + "/5) — " + (cm.NOM_CLIENT || ""), "Le client " + (cm.NOM_CLIENT || "") + " a noté la livraison " + note + "/5." + (com ? " Commentaire : « " + com + " »" : ""), { expId: l.EXP_ID, ttl: 21600 });
+  }
+  return { ok: true };
+}
+
+// ── Notation des chauffeurs ────────────────────────────────────────────────────
+
+function getKpiChauffeurs(params) {
+  flotteAutorise_(params.acteurEmail);
+  return kpiChauffeursCalcul_(params);
+}
+function kpiChauffeursCalcul_(params) {
+  const fin = params.dateFin || dakarJour_(), debut = params.dateDebut || dakarJour_(Date.now() - 29 * 86400000);
+  const dans = function(d) { const x = d ? toIsoDate_(new Date(d)) : ""; return x >= debut && x <= fin; };
+  const exps = {}; sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).forEach(function(e) { exps[e.ID] = e; });
+  const miss = rows_(misSheet_(), COL_MIS), jours = rows_(journeeSheet_(), COL_JOURNEE).filter(function(j) { return dans(j.DATE); });
+  const ctrls = rows_(ctrlSheet_(), COL_CTRL).filter(function(c) { return dans(c.DATE) && c.TYPE === "depart"; });
+  const liens = {}; rows_(lienSheet_(), COL_LIEN).forEach(function(l) { liens[l.EXP_ID] = l; });
+  const moy = function(a) { return a.length ? a.reduce(function(x, y) { return x + y; }, 0) / a.length : null; };
+  const liste = chauffeursCodes_().filter(function(c) { return c.ID; }).map(function(c) {
+    const mine = miss.filter(function(m) { return m.CHAUFFEUR_ID === c.ID && dans(m.T_LIVRE || m.T_ECHEC); });
+    const livrees = mine.filter(function(m) { return m.STATUT === "livre"; }), echecs = mine.filter(function(m) { return m.STATUT === "echec"; });
+    const tot = livrees.length + echecs.length;
+    const aTemps = livrees.filter(function(m) { const e = exps[m.EXP_ID] || {}, prev = toIsoDate_(e.DATE_LIVRAISON_PREVUE); return !prev || toIsoDate_(new Date(m.T_LIVRE)) <= prev; });
+    const detours = livrees.map(function(m) { return m.DETOUR_PCT === "" ? null : Number(m.DETOUR_PCT); }).filter(function(x) { return x !== null; });
+    const horsZone = livrees.filter(function(m) { return m.HORS_ZONE === true || String(m.HORS_ZONE).toUpperCase() === "TRUE"; }).length;
+    const sansSig = livrees.filter(function(m) { return !m.SIGNATURE_ID; }).length;
+    const notes = livrees.map(function(m) { const l = liens[m.EXP_ID]; return l && l.NOTE ? Number(l.NOTE) : null; }).filter(function(x) { return x !== null; });
+    const mesJours = jours.filter(function(j) { return j.CHAUFFEUR_ID === c.ID; }), mesCtrl = ctrls.filter(function(x) { return x.CHAUFFEUR_ID === c.ID; });
+    const joursCtrl = mesJours.filter(function(j) { return mesCtrl.some(function(x) { return toIsoDate_(x.DATE) === toIsoDate_(j.DATE); }); }).length;
+    const detourMoy = moy(detours);
+    const taux = tot ? livrees.length / tot : null, ponct = livrees.length ? aTemps.length / livrees.length : null;
+    let score = null;
+    if (tot) {
+      score = 30 * taux + 25 * ponct + (detourMoy === null ? 15 : 20 * Math.max(0, Math.min(1, 1 - Math.max(0, detourMoy - 10) / 50))) +
+        15 * Math.max(0, 1 - (horsZone / livrees.length || 0) - 0.5 * (sansSig / livrees.length || 0)) + (mesJours.length ? 10 * joursCtrl / mesJours.length : 5);
+      score = Math.round(score);
+    }
+    return { id: c.ID, nom: c.NOM, plaque: c.PLAQUE, score: score, livrees: livrees.length, echecs: echecs.length, tauxReussite: taux === null ? null : Math.round(taux * 100),
+      ponctualite: ponct === null ? null : Math.round(ponct * 100), detourMoyenPct: detourMoy === null ? null : Math.round(detourMoy), horsZone: horsZone, sansSignature: sansSig,
+      satisfaction: notes.length ? Math.round(moy(notes) * 10) / 10 : null, nbAvis: notes.length, joursTravailles: mesJours.length,
+      controlesDepart: joursCtrl, km: Math.round(mesJours.reduce(function(a, j) { return a + (Number(j.KM_REEL) || 0); }, 0)) };
+  });
+  liste.sort(function(a, b) { return (b.score === null ? -1 : b.score) - (a.score === null ? -1 : a.score); });
+  return { ok: true, dateDebut: debut, dateFin: fin, chauffeurs: liste };
+}
+
+// ── Rapport hebdomadaire, sauvegarde, déclencheurs ─────────────────────────────
+
+function rapportHebdo() {
+  const fin = dakarJour_(Date.now() - 86400000), debut = dakarJour_(Date.now() - 7 * 86400000);
+  const kc = kpiChauffeursCalcul_({ dateDebut: debut, dateFin: fin }).chauffeurs.filter(function(c) { return c.score !== null; });
+  let veh = []; try { veh = vehiculesRapport_({ dateDebut: debut, dateFin: fin }).vehicules; } catch (e) {}
+  const ncs = rows_(ncSheet_(), COL_NC).filter(function(n) { const d = toIsoDate_(n.CREE_LE); return d >= debut && d <= fin; });
+  const parType = {}; ncs.forEach(function(n) { const l = (NC_TYPES[n.TYPE] || {}).label || n.TYPE; parType[l] = (parType[l] || 0) + 1; });
+  const sorties = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) { return e.T_SORTIE_SITE && toIsoDate_(new Date(e.T_SORTIE_SITE)) >= debut && toIsoDate_(new Date(e.T_SORTIE_SITE)) <= fin; }).length;
+  const alertes = rows_(alerteSheet_(), { TS: 1, TYPE: 2 }).filter(function(a) { const d = toIsoDate_(a.TS); return d >= debut && d <= fin; }).length;
+  const li = function(t) { return "<li>" + t + "</li>"; };
+  const html = '<div style="font-family:Arial,sans-serif;max-width:640px;color:#1e293b"><h2 style="color:#1a3a5c">DMC Livraisons — Rapport de la semaine</h2><p style="color:#64748b">Du ' + debut + ' au ' + fin + '</p>' +
+    '<h3>En bref</h3><ul>' + li("<b>" + sorties + "</b> sorties de site") + li("<b>" + ncs.length + "</b> non-conformités ouvertes") + li("<b>" + kc.reduce(function(a, c) { return a + c.livrees; }, 0) + "</b> livraisons chauffeurs réussies, <b>" + kc.reduce(function(a, c) { return a + c.echecs; }, 0) + "</b> échecs") + li("<b>" + alertes + "</b> alertes flotte") + '</ul>' +
+    (Object.keys(parType).length ? '<h3>Non-conformités par type</h3><ul>' + Object.keys(parType).map(function(k) { return li(esc_(k) + " : <b>" + parType[k] + "</b>"); }).join("") + '</ul>' : "") +
+    (kc.length ? '<h3>Notation des chauffeurs</h3><table style="border-collapse:collapse;width:100%"><tr style="background:#f1f5f9"><th align="left" style="padding:5px">Chauffeur</th><th>Score</th><th>Livrées</th><th>Ponctualité</th><th>Détour</th></tr>' +
+      kc.map(function(c) { return '<tr><td style="padding:5px;border-bottom:1px solid #e2e8f0">' + esc_(c.nom) + '</td><td align="center"><b>' + c.score + '/100</b></td><td align="center">' + c.livrees + '/' + (c.livrees + c.echecs) + '</td><td align="center">' + (c.ponctualite === null ? "—" : c.ponctualite + " %") + '</td><td align="center">' + (c.detourMoyenPct === null ? "—" : c.detourMoyenPct + " %") + '</td></tr>'; }).join("") + '</table>' : "") +
+    (veh.filter(function(v) { return v.entretien.statut === "bientot" || v.entretien.statut === "depasse"; }).length ? '<h3>Entretiens à prévoir</h3><ul>' + veh.filter(function(v) { return v.entretien.statut === "bientot" || v.entretien.statut === "depasse"; }).map(function(v) { return li(esc_(v.plaque) + " : " + (v.entretien.restantKm < 0 ? "dépassé de " + Math.abs(v.entretien.restantKm) : "dans " + v.entretien.restantKm) + " km"); }).join("") + '</ul>' : "") +
+    '<p style="margin-top:18px"><a href="' + CONFIG.FRONTEND_URL + '">Ouvrir DMC Livraisons</a></p></div>';
+  const to = destinatairesFlotte_().concat(rows_(getSheet("UTILISATEURS"), COL_USR).filter(function(u) { return u.ACTIF && u.EMAIL && u.ROLE === "coordinateur"; }).map(function(u) { return String(u.EMAIL).toLowerCase(); }));
+  const dest = to.filter(function(x, i) { return to.indexOf(x) === i; });
+  if (dest.length) GmailApp.sendEmail(dest.join(","), "[DMC Livraisons] Rapport de la semaine du " + debut, "Rapport hebdomadaire (voir la version HTML).", { htmlBody: html, name: "DMC Livraisons" });
+  sendChatMessage({ text: "📊 *Rapport de la semaine* (" + debut + " → " + fin + ") : " + sorties + " sorties, " + ncs.length + " non-conformités, " + alertes + " alertes flotte. Détail envoyé par email." });
+  return { ok: true, destinataires: dest.length };
+}
+
+function sauvegardeQuotidienne() {
+  const racine = getPhotosRootFolder_(), dossier = sousDossier_(racine, "SAUVEGARDES");
+  const nom = "DMC Livraisons — sauvegarde " + dakarJour_();
+  const fichiers = dossier.getFilesByName(nom);
+  if (!fichiers.hasNext()) DriveApp.getFileById(CONFIG.SPREADSHEET_ID).makeCopy(nom, dossier);
+  const tous = []; const it = dossier.getFiles();
+  while (it.hasNext()) { const f = it.next(); if (f.getName().indexOf("DMC Livraisons — sauvegarde ") === 0) tous.push(f); }
+  tous.sort(function(a, b) { return b.getName().localeCompare(a.getName()); });
+  tous.slice(CONFIG.SAUVEGARDES_GARDER).forEach(function(f) { f.setTrashed(true); });
+  return { ok: true, copies: Math.min(tous.length, CONFIG.SAUVEGARDES_GARDER), dossier: dossier.getUrl() };
+}
+
+function installerDeclencheurs_() {
+  const voulus = [
+    { f: "surveillerChauffeurs", c: function(b) { return b.timeBased().everyMinutes(5); } },
+    { f: "rapportHebdo", c: function(b) { return b.timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7); } },
+    { f: "sauvegardeQuotidienne", c: function(b) { return b.timeBased().everyDays(1).atHour(2); } },
+    { f: "gpsNettoyer", c: function(b) { return b.timeBased().everyDays(1).atHour(3); } },
+  ];
+  const noms = voulus.map(function(v) { return v.f; });
+  ScriptApp.getProjectTriggers().forEach(function(t) { if (noms.indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t); });
+  voulus.forEach(function(v) { v.c(ScriptApp.newTrigger(v.f)).create(); });
+  return noms;
+}
+
+function etatModuleChauffeur_() {
+  const t = ScriptApp.getProjectTriggers().map(function(x) { return x.getHandlerFunction(); });
+  return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "sauvegardeQuotidienne", "gpsNettoyer"].map(function(f) { return { nom: f, actif: t.indexOf(f) !== -1 }; }) };
+}
+
+/** Bouton « Initialiser » (admin) : crée les feuilles, installe les déclencheurs, teste Google Maps. */
+function initialiserModuleChauffeur(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_();
+  gpsCle_(); gpsClasseur_(); chauffeursCodes_();
+  let maps = { ok: false, message: "" };
+  try {
+    const r = Maps.newDirectionFinder().setOrigin(14.6928, -17.4467).setDestination(14.7167, -17.4677).setMode(Maps.DirectionFinder.Mode.DRIVING).getDirections();
+    maps = { ok: !!(r.routes && r.routes[0]), message: r.routes && r.routes[0] ? r.routes[0].legs[0].distance.text : String(r.status || "") };
+  } catch (e) { maps = { ok: false, message: e.message }; }
+  let decl = []; let erreurDecl = "";
+  try { decl = installerDeclencheurs_(); } catch (e) { erreurDecl = e.message; }
+  return Object.assign({ ok: true, maps: maps, declencheursInstalles: decl, erreurDeclencheurs: erreurDecl, tracesUrl: gpsClasseur_().getUrl() }, etatModuleChauffeur_());
+}
+function getEtatModuleChauffeur(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  return Object.assign({ ok: true }, etatModuleChauffeur_());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SESSIONS SÉCURISÉES — jeton signé (HMAC) émis à la connexion, exigé sur chaque appel
+// ═══════════════════════════════════════════════════════════════════════════════
+// Le jeton contient l'email, le rôle et l'expiration ; il est signé avec un secret propre au script
+// (propriété SESSION_SECRET, créée automatiquement). L'identité de l'acteur vient du jeton, jamais du navigateur.
+// Interrupteur de secours : propriété de script SESSIONS = "off" désactive l'obligation (à ne pas laisser).
+
+const SESSION_HEURES_PIN = 14 * 24;   // postes à code PIN (garde, showroom, chauffeur) : appareils dédiés
+const SESSION_HEURES = 3 * 24;        // comptes Google
+const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "gps", "getSuiviClient", "avisClient"];
+const ACTIONS_ROLES = {
+  getAllUtilisateurs: ["admin"], addUser: ["admin"], updateUser: ["admin"], deleteUser: ["admin"], hardDeleteUser: ["admin"],
+  seedFlotteDemo: ["admin"], clearFlotteDemo: ["admin"], initSheets: ["admin"], testWebhook: ["admin"],
+  addMotifRetard: ["admin", "coordinateur"], updateMotifRetard: ["admin", "coordinateur"], deleteMotifRetard: ["admin", "coordinateur"],
+};
+const PARAMS_IDENTITE = ["controleurEmail", "commercialEmail", "parEmail", "respEmail"];
+
+function sessionSecret_() {
+  const p = PropertiesService.getScriptProperties();
+  let s = p.getProperty("SESSION_SECRET");
+  if (!s) {
+    const lock = LockService.getScriptLock(); lock.waitLock(20000);
+    try { s = p.getProperty("SESSION_SECRET"); if (!s) { s = Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid(); p.setProperty("SESSION_SECRET", s); } } finally { lock.releaseLock(); }
+  }
+  return s;
+}
+function sessionSigner_(b64) { return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(b64, sessionSecret_())); }
+
+function sessionCreer_(email, role, pin) {
+  const x = Date.now() + (pin ? SESSION_HEURES_PIN : SESSION_HEURES) * 3600000;
+  const b64 = Utilities.base64EncodeWebSafe(JSON.stringify({ e: String(email).toLowerCase(), r: role, x: x }));
+  return b64 + "." + sessionSigner_(b64);
+}
+function sessionLire_(token) {
+  const t = String(token || ""), i = t.indexOf(".");
+  if (i < 1) return null;
+  const b64 = t.substring(0, i), sig = t.substring(i + 1), attendu = sessionSigner_(b64);
+  if (sig.length !== attendu.length) return null;
+  let diff = 0; for (let k = 0; k < sig.length; k++) diff |= sig.charCodeAt(k) ^ attendu.charCodeAt(k);
+  if (diff !== 0) return null;
+  try {
+    const p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(b64)).getDataAsString());
+    return p && p.e && p.x > Date.now() ? p : null;
+  } catch (e) { return null; }
+}
+function sessionUtilisateur_(email) {
+  const cache = CacheService.getScriptCache(), k = "su_" + email;
+  let c = null; try { c = JSON.parse(cache.get(k) || "null"); } catch (e) {}
+  if (c) return c;
+  const u = rows_(getSheet("UTILISATEURS"), COL_USR).find(function(x) { return x.EMAIL && String(x.EMAIL).toLowerCase() === email; });
+  c = u ? { actif: u.ACTIF === true || String(u.ACTIF).toUpperCase() === "TRUE", role: u.ROLE === "controleur" ? "coordinateur" : u.ROLE, nom: u.NOM } : { actif: false, role: "", nom: "" };
+  cache.put(k, JSON.stringify(c), 60);
+  return c;
+}
+/** Ajoute le jeton à une réponse de connexion réussie. */
+function avecJeton_(res) {
+  if (res && !res.error && res.email && res.role) res.token = sessionCreer_(res.email, res.role, !!res.pinAuth);
+  return res;
+}
+
+/** Contrôle d'accès de chaque appel. Impose l'identité (acteurEmail / acteurNom) à partir du jeton. */
+function authentifierRequete_(action, params) {
+  if (ACTIONS_PUBLIQUES.indexOf(action) !== -1) return null;
+  if (PropertiesService.getScriptProperties().getProperty("SESSIONS") === "off") return null;
+  const p = sessionLire_(params.token);
+  if (!p) throw new Error("SESSION_EXPIREE : session expirée ou absente, reconnectez-vous");
+  const u = sessionUtilisateur_(p.e);
+  if (!u.actif) throw new Error("SESSION_EXPIREE : compte désactivé");
+  const autorises = ACTIONS_ROLES[action] || (/^admin[A-Z]/.test(action) ? ["admin"] : null);
+  if (autorises && autorises.indexOf(u.role) === -1) throw new Error("Action réservée : " + autorises.join(" / "));
+  params.acteurEmail = p.e;
+  if (u.nom) params.acteurNom = u.nom;
+  if (u.role !== "admin" && u.role !== "coordinateur") PARAMS_IDENTITE.forEach(function(k) { if (params[k] !== undefined && params[k] !== "") params[k] = p.e; });
+  if (u.role !== "admin" && u.role !== "coordinateur" && u.nom && params.commercialNom !== undefined) params.commercialNom = u.nom;
+  delete params.token;
+  return { email: p.e, role: u.role };
 }

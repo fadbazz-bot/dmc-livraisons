@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Truck, User, Phone } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -8,6 +8,7 @@ import { ExpInfoBlock } from "@/components/modals/ExpInfoBlock";
 import { PhotoCapture } from "@/components/PhotoCapture";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
+import { lirePlaque } from "@/lib/plaqueOcr";
 
 interface Props {
   exp: Expedition;
@@ -24,6 +25,24 @@ export function EntreeSiteModal({ exp, open, onClose }: Props) {
   const [tel, setTel] = useState("");
   const [photoPlaque, setPhotoPlaque] = useState<string | null>(null);
   const [photoPermis, setPhotoPermis] = useState<string | null>(null);
+
+  const [lecture, setLecture] = useState<{ etat: "en_cours" | "ok" | "echec"; texte?: string; confiance?: number } | null>(null);
+
+  // Lecture automatique de la plaque dès que la photo est prise (suggestion à vérifier)
+  useEffect(() => {
+    if (!photoPlaque) { setLecture(null); return; }
+    let vivant = true;
+    setLecture({ etat: "en_cours" });
+    lirePlaque(photoPlaque)
+      .then((r) => {
+        if (!vivant) return;
+        if (!r) { setLecture({ etat: "echec" }); return; }
+        setLecture({ etat: "ok", texte: r.texte, confiance: r.confiance });
+        setPlaque((p) => (p.trim() ? p : r.texte));
+      })
+      .catch(() => { if (vivant) setLecture({ etat: "echec" }); });
+    return () => { vivant = false; };
+  }, [photoPlaque]);
 
   const m = useMutation({
     mutationFn: () => {
@@ -53,6 +72,7 @@ export function EntreeSiteModal({ exp, open, onClose }: Props) {
     setTel("");
     setPhotoPlaque(null);
     setPhotoPermis(null);
+    setLecture(null);
   }
 
   function onSubmit(e: FormEvent) {
@@ -180,6 +200,20 @@ export function EntreeSiteModal({ exp, open, onClose }: Props) {
               required
             />
           </div>
+          {lecture && (
+            <p className={"mt-2 text-xs " + (lecture.etat === "ok" ? "text-blue-800" : "text-slate-500")} aria-live="polite">
+              {lecture.etat === "en_cours" && "Lecture de la plaque en cours…"}
+              {lecture.etat === "echec" && "Plaque non reconnue sur la photo : saisissez-la à la main."}
+              {lecture.etat === "ok" && (
+                <>
+                  Plaque lue sur la photo : <strong className="tracking-wider">{lecture.texte}</strong> — <strong>vérifiez qu'elle est correcte</strong>
+                  {plaque.trim().toUpperCase() !== lecture.texte && (
+                    <button type="button" className="ml-2 underline" onClick={() => setPlaque(lecture.texte ?? "")}>Utiliser cette lecture</button>
+                  )}
+                </>
+              )}
+            </p>
+          )}
         </div>
       </form>
     </Modal>

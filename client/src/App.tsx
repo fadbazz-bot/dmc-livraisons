@@ -25,6 +25,9 @@ import KpiFlottePage from "@/pages/flotte/KpiFlotte";
 import ImportNavPage from "@/pages/flotte/ImportNav";
 import ReferentielsFlottePage from "@/pages/flotte/Referentiels";
 import ChauffeurPage from "@/pages/Chauffeur";
+import ChauffeursKpiPage from "@/pages/flotte/ChauffeursKpi";
+import VehiculesPage from "@/pages/flotte/Vehicules";
+import SuiviClientPage from "@/pages/SuiviClient";
 import CarteFlottePage from "@/pages/flotte/Carte";
 import TrajetsFlottePage from "@/pages/flotte/Trajets";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
@@ -78,6 +81,8 @@ function AppRouter() {
       <Route path="/flotte/referentiels"    component={ReferentielsFlottePage} />
       <Route path="/flotte/carte"           component={CarteFlottePage} />
       <Route path="/flotte/trajets"         component={TrajetsFlottePage} />
+      <Route path="/flotte/chauffeurs-kpi"  component={ChauffeursKpiPage} />
+      <Route path="/flotte/vehicules"       component={VehiculesPage} />
       <Route path="/chauffeur"              component={ChauffeurPage} />
       {/* Compat ancienne URL */}
       <Route path="/referentiels-flotte"    component={() => <Redirect to="/flotte/referentiels" />} />
@@ -101,7 +106,11 @@ function AuthenticatedApp() {
 export default function App() {
   return (
     <Router hook={useHashLocation}>
-      <AuthenticatedApp />
+      <Switch>
+        {/* Page publique du client final : aucune connexion, accès par lien expirable */}
+        <Route path="/suivi/:token" component={SuiviClientPage} />
+        <Route component={AuthenticatedApp} />
+      </Switch>
     </Router>
   );
 }

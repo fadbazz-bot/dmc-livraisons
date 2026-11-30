@@ -6,7 +6,7 @@ import { FlotteLayout } from "@/components/FlotteLayout";
 import { MapView, type MapMarker } from "@/components/flotte/MapView";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
-import type { ChauffeurLive } from "@/types/chauffeur";
+import type { AlerteFlotte, ChauffeurLive, TypeAlerte } from "@/types/chauffeur";
 
 function etat(c: ChauffeurLive): { ton: string; texte: string; couleur: string } {
   const actif = !!c.journee?.actif;
@@ -23,6 +23,38 @@ function ilYa(min: number | null | undefined): string {
   return `il y a ${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;
 }
 
+const ICONE_ALERTE: Record<TypeAlerte, string> = {
+  GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
+  VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
+};
+
+function PanneauAlertes({ alertes }: { alertes: AlerteFlotte[] }) {
+  const auj = new Date().toLocaleDateString("fr-FR", { timeZone: "Africa/Dakar" });
+  const du = (a: AlerteFlotte) => new Date(a.at).toLocaleDateString("fr-FR", { timeZone: "Africa/Dakar" });
+  const heure = (a: AlerteFlotte) => new Date(a.at).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dakar" });
+  return (
+    <div className="card p-3">
+      <h3 className="mb-2 text-sm font-semibold text-slate-900">Alertes récentes</h3>
+      {alertes.length === 0 ? (
+        <p className="text-xs text-slate-500">Aucune alerte. Elles sont aussi envoyées par Google Chat et par email.</p>
+      ) : (
+        <ul className="max-h-64 space-y-2 overflow-y-auto">
+          {alertes.slice(0, 15).map((a, i) => (
+            <li key={i} className="flex gap-2 text-xs">
+              <span aria-hidden>{ICONE_ALERTE[a.type] ?? "🔔"}</span>
+              <div className="min-w-0">
+                <div className="font-medium text-slate-900">{a.titre}</div>
+                <div className="text-slate-600">{a.texte}</div>
+                <div className="text-slate-400">{du(a) === auj ? `Aujourd'hui ${heure(a)}` : `${du(a)} ${heure(a)}`}</div>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function CarteFlottePage() {
   const { user } = useAuth();
   const [choisi, setChoisi] = useState<string | null>(null);
@@ -31,6 +63,13 @@ export default function CarteFlottePage() {
     queryFn: () => flotteSuivi.live(user!.email),
     enabled: !!user,
     refetchInterval: 30000,
+  });
+
+  const alertes = useQuery({
+    queryKey: ["flotte-alertes"],
+    queryFn: () => flotteSuivi.alertes(user!.email),
+    enabled: !!user,
+    refetchInterval: 60000,
   });
 
   const markers = useMemo<MapMarker[]>(
@@ -66,6 +105,7 @@ export default function CarteFlottePage() {
           className="h-[55vh] w-full rounded-lg border border-slate-200 lg:h-[calc(100vh-220px)]"
         />
         <div className="space-y-2">
+          <PanneauAlertes alertes={alertes.data?.alertes ?? []} />
           {isLoading && <p className="text-sm text-slate-500">Chargement…</p>}
           {liste.map((c) => {
             const e = etat(c);

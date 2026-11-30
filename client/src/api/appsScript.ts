@@ -15,8 +15,20 @@
  */
 
 import type {
+  AlerteFlotte,
   ConfigGps,
+  ControleVehicule,
+  ControleVehiculeInput,
+  EtatModuleChauffeur,
+  EtatVehiculeChauffeur,
   FlotteLiveReponse,
+  InitModuleChauffeur,
+  KpiChauffeur,
+  LienSuivi,
+  PleinInput,
+  SuiviClientReponse,
+  TourneeOptimale,
+  VehiculeFlotte,
   JourneeChauffeur,
   MissionsChauffeurReponse,
   PreuveLivraison,
@@ -58,7 +70,31 @@ class ApiError extends Error {
 type Primitive = string | number | boolean | null | undefined;
 type ParamValue = Primitive | object | Primitive[] | object[];
 
-function buildUrl(action: string, params: Record<string, ParamValue> = {}): string {
+// ─── Session sécurisée ───────────────────────────────────────────────────────
+// Le jeton signé émis à la connexion est joint à chaque appel ; le serveur en déduit l'identité.
+const SESSION_STORAGE_KEY = "dmc.session.v2";
+const ACTIONS_SANS_JETON = new Set(["googleLogin", "pinLogin", "getSuiviClient", "avisClient", "gps"]);
+
+function jetonSession(): string | undefined {
+  try {
+    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    return raw ? (JSON.parse(raw) as { token?: string }).token : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Session expirée côté serveur : on prévient l'application, qui déconnecte l'utilisateur. */
+export const EVENT_SESSION_EXPIREE = "dmc:session-expiree";
+
+function ajouterJeton(action: string, params: Record<string, ParamValue>): Record<string, ParamValue> {
+  if (ACTIONS_SANS_JETON.has(action)) return params;
+  const token = jetonSession();
+  return token ? { ...params, token } : params;
+}
+
+function buildUrl(action: string, rawParams: Record<string, ParamValue> = {}): string {
+  const params = ajouterJeton(action, rawParams);
   const url = new URL(APPS_SCRIPT_URL);
   url.searchParams.set("action", action);
   for (const [k, v] of Object.entries(params)) {
@@ -83,7 +119,11 @@ async function parseResponse<T>(action: string, res: Response): Promise<T> {
     throw new ApiError(action, `Réponse non-JSON reçue (HTTP ${res.status}). Premiers caractères : ${text.slice(0, 120)}`);
   }
   if (typeof data === "object" && data !== null && "error" in data && (data as { error: string }).error) {
-    throw new ApiError(action, (data as { error: string }).error);
+    const message = (data as { error: string }).error;
+    if (message.startsWith("SESSION_EXPIREE") && !ACTIONS_SANS_JETON.has(action)) {
+      window.dispatchEvent(new CustomEvent(EVENT_SESSION_EXPIREE));
+    }
+    throw new ApiError(action, message);
   }
   return data as T;
 }
@@ -102,7 +142,7 @@ async function apiPost<T>(action: string, payload: Record<string, ParamValue> = 
     redirect: "follow",
     // text/plain pour éviter le preflight CORS (Apps Script gère mal OPTIONS)
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ action, ...payload }),
+    body: JSON.stringify({ action, ...ajouterJeton(action, payload) }),
   });
   return parseResponse<T>(action, res);
 }
@@ -675,6 +715,19 @@ export const chauffeur = {
   jalon: (acteurEmail: string, payload: Record<string, unknown>) =>
     apiPost<{ ok: true; resultats: { expId: string; dist?: number | null; horsZone?: boolean; pointAConfirmer?: boolean; doublon?: boolean }[] }>(
       "chauffeurJalon", { acteurEmail, ...payload } as Record<string, ParamValue>),
+  controleVehicule: (acteurEmail: string, input: ControleVehiculeInput & { clientId?: string }) =>
+    apiPost<{ ok: true; doublon?: boolean }>("chauffeurControleVehicule", { acteurEmail, ...input } as unknown as Record<string, ParamValue>),
+  plein: (acteurEmail: string, input: PleinInput & { clientId?: string }) =>
+    apiPost<{ ok: true; doublon?: boolean }>("chauffeurPlein", { acteurEmail, ...input } as unknown as Record<string, ParamValue>),
+  etatVehicule: (acteurEmail: string) => apiGet<EtatVehiculeChauffeur>("getEtatVehiculeChauffeur", { acteurEmail }),
+  tournee: (acteurEmail: string) => apiGet<TourneeOptimale>("getTourneeOptimale", { acteurEmail }),
+  lienSuivi: (acteurEmail: string, expId: string) => apiGet<LienSuivi>("getLienSuivi", { acteurEmail, expId }),
+};
+
+/** Pages publiques (client final) : aucune connexion, accès par jeton expirable. */
+export const suiviClient = {
+  get: (token: string) => apiGet<SuiviClientReponse>("getSuiviClient", { token }),
+  avis: (token: string, note: number, commentaire?: string) => apiPost<{ ok: true }>("avisClient", { token, note, commentaire }),
 };
 
 export const flotteSuivi = {
@@ -686,6 +739,20 @@ export const flotteSuivi = {
   confirmerPoint: (input: { acteurEmail: string; clientId: string; lat: number; lon: number; rayon?: number }) =>
     apiPost<{ ok: true; livraisonsMisesAJour: number }>("confirmerPointClient", input),
   config: (acteurEmail: string) => apiGet<ConfigGps>("getConfigGps", { acteurEmail }),
+  alertes: (acteurEmail: string) => apiGet<{ alertes: AlerteFlotte[] }>("getAlertesFlotte", { acteurEmail }),
+  vehicules: (acteurEmail: string, dateDebut?: string, dateFin?: string) =>
+    apiGet<{ dateDebut: string; dateFin: string; vehicules: VehiculeFlotte[] }>("getVehiculesFlotte", { acteurEmail, dateDebut, dateFin }),
+  majVehicule: (input: { acteurEmail: string; plaque: string; libelle?: string; intervalleKm?: number; dernierEntretienKm?: number; dernierEntretienDate?: string }) =>
+    apiPost<{ ok: true }>("updateVehiculeFlotte", input),
+  controles: (acteurEmail: string, dateDebut?: string, dateFin?: string, plaque?: string) =>
+    apiGet<{ controles: ControleVehicule[] }>("getControlesVehicules", { acteurEmail, dateDebut, dateFin, plaque }),
+  kpiChauffeurs: (acteurEmail: string, dateDebut?: string, dateFin?: string) =>
+    apiGet<{ dateDebut: string; dateFin: string; chauffeurs: KpiChauffeur[] }>("getKpiChauffeurs", { acteurEmail, dateDebut, dateFin }),
+  regenererBon: (acteurEmail: string, expId: string, envoyer = false) =>
+    apiPost<{ ok: true; fileId: string }>("regenererBonLivraison", { acteurEmail, expId, envoyer }),
+  revoquerLien: (acteurEmail: string, expId: string) => apiPost<{ ok: true; liensRevoques: number }>("revoquerLienSuivi", { acteurEmail, expId }),
+  etatModule: (acteurEmail: string) => apiGet<EtatModuleChauffeur>("getEtatModuleChauffeur", { acteurEmail }),
+  initialiserModule: (acteurEmail: string) => apiPost<InitModuleChauffeur>("initialiserModuleChauffeur", { acteurEmail }),
 };
 
 export const flotteChauffeurs = {
@@ -813,6 +880,7 @@ export const api = {
   flotteChauffeurs,
   chauffeur,
   flotteSuivi,
+  suiviClient,
   flotteClients,
   flotteMotifs,
   flotteLivraisons,

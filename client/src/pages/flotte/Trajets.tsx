@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Clock, MapPin, Route as RouteIcon, ShieldAlert, PenLine } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, FileText, Link2Off, MapPin, Route as RouteIcon, ShieldAlert, PenLine, Star } from "lucide-react";
 import { api, flotteSuivi } from "@/api/appsScript";
 import { FlotteLayout } from "@/components/FlotteLayout";
 import { MapView, type MapLine, type MapMarker } from "@/components/flotte/MapView";
@@ -119,6 +119,7 @@ function LigneMission({ m, onOuvrir }: { m: MissionResume; onOuvrir: () => void 
           {m.horsZone && <Pastille ton="red">Hors zone</Pastille>}
           {m.pointAConfirmer && <Pastille ton="amber">Adresse à confirmer</Pastille>}
           {m.statut === "livre" && !m.signee && <Pastille ton="amber">Sans signature</Pastille>}
+          {m.reserves && <Pastille ton="red">Réserve client</Pastille>}
         </div>
       </div>
       <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600 sm:grid-cols-5">
@@ -171,9 +172,17 @@ function PreuveModal({ expId, onClose }: { expId: string; onClose: () => void })
             {m.horsZone && <Pastille ton="red">Livré hors de la zone du client</Pastille>}
             {m.pointAConfirmer && <Pastille ton="amber">Adresse du client jamais confirmée</Pastille>}
             {m.statut === "livre" && !m.signee && <Pastille ton="amber">Sans signature</Pastille>}
+            {m.reserves && <Pastille ton="red">Réserve client</Pastille>}
             {m.distClientM !== null && <Pastille ton={m.horsZone ? "red" : "green"}>{formatDistance(m.distClientM)} de l'adresse du client</Pastille>}
           </div>
           {(m.commentaire || m.echecMotif) && <p className="rounded bg-slate-50 p-2 text-sm text-slate-700">{m.echecMotif || m.commentaire}</p>}
+          {m.reserves && <p className="rounded border border-red-200 bg-red-50 p-2 text-sm text-red-900"><strong>Réserve du client :</strong> {m.reserves}. Une non-conformité a été ouverte.</p>}
+          {data.avis && (
+            <p className="flex flex-wrap items-center gap-2 rounded bg-slate-50 p-2 text-sm text-slate-700">
+              <span className="flex">{[1, 2, 3, 4, 5].map((n) => <Star key={n} className={cn("h-4 w-4", n <= data.avis!.note ? "fill-amber-400 text-amber-400" : "text-slate-300")} />)}</span>
+              Avis du client{data.avis.commentaire ? ` : « ${data.avis.commentaire} »` : ""}
+            </p>
+          )}
 
           <MapView markers={markers} lines={lignes} fitKey={expId + (data.traceReel ? "t" : "")} className="h-64 w-full rounded-lg border border-slate-200" />
           <div className="flex flex-wrap gap-4 text-xs text-slate-600">
@@ -192,12 +201,14 @@ function PreuveModal({ expId, onClose }: { expId: string; onClose: () => void })
             <div>
               <h4 className="mb-2 text-sm font-semibold text-slate-900">Photos et signature{m.signataire ? ` — signé par ${m.signataire}` : ""}</h4>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                {data.fichiers.map((f) => <Fichier key={f.id} fileId={f.fileId} type={f.type} />)}
+                {data.fichiers.filter((f) => f.type !== "bl_pdf").map((f) => <Fichier key={f.id} fileId={f.fileId} type={f.type} />)}
               </div>
             </div>
           ) : (
             <p className="flex items-center gap-2 text-sm text-slate-500"><ShieldAlert className="h-4 w-4" /> Aucune photo enregistrée.</p>
           )}
+
+          {m.statut === "livre" && <ActionsBon expId={expId} blFileId={data.fichiers.find((f) => f.type === "bl_pdf")?.fileId ?? m.blFileId} />}
 
           {data.clientId && m.livraison && (m.pointAConfirmer || m.horsZone) && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -213,6 +224,47 @@ function PreuveModal({ expId, onClose }: { expId: string; onClose: () => void })
         </div>
       )}
     </Modal>
+  );
+}
+
+/** Bon de livraison PDF (preuve complète) + fermeture anticipée du lien de suivi du client. */
+function ActionsBon({ expId, blFileId }: { expId: string; blFileId: string }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const ouvrir = useMutation({
+    mutationFn: async () => {
+      const fileId = blFileId || (await flotteSuivi.regenererBon(user!.email, expId, false)).fileId;
+      const { dataUrl } = await flotteSuivi.fichier(user!.email, fileId);
+      const bin = atob(dataUrl.split(",")[1] ?? "");
+      const octets = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+      return URL.createObjectURL(new Blob([octets], { type: "application/pdf" }));
+    },
+    onSuccess: (url) => { window.open(url, "_blank", "noopener"); void qc.invalidateQueries({ queryKey: ["flotte-preuve", expId] }); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  const renvoyer = useMutation({
+    mutationFn: () => flotteSuivi.regenererBon(user!.email, expId, true),
+    onSuccess: () => toast.success("Bon de livraison renvoyé au commercial et au client"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  const revoquer = useMutation({
+    mutationFn: () => flotteSuivi.revoquerLien(user!.email, expId),
+    onSuccess: () => toast.success("Lien de suivi du client désactivé"),
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  return (
+    <div className="flex flex-wrap gap-2">
+      <button className="btn-outline gap-1.5" onClick={() => ouvrir.mutate()} disabled={ouvrir.isPending}>
+        <FileText className="h-4 w-4" /> {ouvrir.isPending ? "Ouverture…" : "Bon de livraison (PDF)"}
+      </button>
+      <button className="btn-outline gap-1.5" onClick={() => renvoyer.mutate()} disabled={renvoyer.isPending}>
+        {renvoyer.isPending ? "Envoi…" : "Renvoyer le bon par email"}
+      </button>
+      <button className="btn-outline gap-1.5" onClick={() => revoquer.mutate()} disabled={revoquer.isPending}>
+        <Link2Off className="h-4 w-4" /> Désactiver le lien client
+      </button>
+    </div>
   );
 }
 
@@ -242,7 +294,7 @@ function Fichier({ fileId, type }: { fileId: string; type: string }) {
       )}
       <div className="flex items-center gap-1 px-2 py-1 text-[11px] text-slate-500">
         {type === "signature" && <PenLine className="h-3 w-3" />}
-        {type === "signature" ? "Signature" : type === "echec_livraison" ? "Justificatif" : "Marchandise livrée"}
+        {type === "signature" ? "Signature" : type === "echec_livraison" ? "Justificatif" : type === "reserve_livraison" ? "Réserve du client" : "Marchandise livrée"}
       </div>
     </div>
   );

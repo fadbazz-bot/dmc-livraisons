@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api } from "@/api/appsScript";
+import { api, EVENT_SESSION_EXPIREE } from "@/api/appsScript";
 import type { AuthSession } from "@/types/domain";
 
 const STORAGE_KEY = "dmc.session.v2";
@@ -85,6 +85,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     // Désinscrit l'auto-select Google Sign-In si actif
     window.google?.accounts.id.disableAutoSelect();
+  }, []);
+
+  // Session expirée ou sans jeton (ex. connexion ouverte avant la mise en place des sessions sécurisées)
+  useEffect(() => {
+    const surExpiration = () => {
+      setUser(null);
+      setError("Votre session a expiré. Reconnectez-vous.");
+      window.google?.accounts.id.disableAutoSelect();
+    };
+    window.addEventListener(EVENT_SESSION_EXPIREE, surExpiration);
+    return () => window.removeEventListener(EVENT_SESSION_EXPIREE, surExpiration);
   }, []);
 
   const value = useMemo<AuthContextValue>(

@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { Check, Copy, Satellite } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Check, CheckCircle2, Copy, Satellite, Settings2, XCircle } from "lucide-react";
 import { flotteSuivi } from "@/api/appsScript";
 import { useAuth } from "@/lib/auth";
+import { useToast } from "@/components/Toast";
 
 const APPS_SCRIPT_URL =
   import.meta.env.VITE_APPS_SCRIPT_URL ||
@@ -22,6 +23,56 @@ function Copier({ texte }: { texte: string }) {
 }
 
 /** Réglages à saisir dans l'application Traccar Client de chaque téléphone / tablette de chauffeur. */
+const NOMS_DECLENCHEURS: Record<string, string> = {
+  surveillerChauffeurs: "Alertes automatiques (toutes les 5 min)",
+  rapportHebdo: "Rapport hebdomadaire (lundi 7 h)",
+  sauvegardeQuotidienne: "Sauvegarde quotidienne du classeur (2 h)",
+  gpsNettoyer: "Nettoyage des anciennes traces GPS (3 h)",
+};
+
+/** Met en route le module : feuilles, autorisation Google Maps, tâches automatiques (alertes, rapport, sauvegarde). */
+function InitialisationModule() {
+  const { user } = useAuth();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const etat = useQuery({ queryKey: ["flotte-module-etat"], queryFn: () => flotteSuivi.etatModule(user!.email), enabled: !!user });
+  const init = useMutation({
+    mutationFn: () => flotteSuivi.initialiserModule(user!.email),
+    onSuccess: (r) => {
+      qc.setQueryData(["flotte-module-etat"], { declencheurs: r.declencheurs });
+      if (r.erreurDeclencheurs) toast.error(`Tâches automatiques non installées : ${r.erreurDeclencheurs}`);
+      else if (!r.maps.ok) toast.error(`Google Maps non autorisé : ${r.maps.message}`);
+      else toast.success("Module initialisé");
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  const tout = etat.data?.declencheurs.every((d) => d.actif) ?? false;
+  return (
+    <div className="card p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 font-semibold text-slate-900"><Settings2 className="h-4 w-4" /> Tâches automatiques</div>
+        <button className="btn-primary" onClick={() => init.mutate()} disabled={init.isPending}>{init.isPending ? "Initialisation…" : tout ? "Réinstaller" : "Initialiser le module"}</button>
+      </div>
+      <ul className="mt-3 space-y-1 text-sm">
+        {etat.data?.declencheurs.map((d) => (
+          <li key={d.nom} className="flex items-center gap-2">
+            {d.actif ? <CheckCircle2 className="h-4 w-4 text-green-600" /> : <XCircle className="h-4 w-4 text-slate-300" />}
+            <span className={d.actif ? "text-slate-800" : "text-slate-500"}>{NOMS_DECLENCHEURS[d.nom] ?? d.nom}</span>
+          </li>
+        ))}
+        {etat.isLoading && <li className="text-slate-500">Vérification…</li>}
+        {etat.error && <li className="text-red-700">{etat.error instanceof Error ? etat.error.message : "Erreur"}</li>}
+      </ul>
+      {init.data && (
+        <p className={"mt-3 rounded p-2 text-xs " + (init.data.maps.ok ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800")}>
+          Google Maps : {init.data.maps.ok ? "autorisé et fonctionnel" : `non disponible — ${init.data.maps.message}`}
+        </p>
+      )}
+      <p className="mt-2 text-xs text-slate-500">À faire une fois après chaque mise à jour importante du serveur. Les alertes partent par Google Chat et par email au responsable des chauffeurs.</p>
+    </div>
+  );
+}
+
 export function ConfigGpsTab() {
   const { user } = useAuth();
   const { data, isLoading, error } = useQuery({
@@ -36,6 +87,7 @@ export function ConfigGpsTab() {
   const url = `${APPS_SCRIPT_URL}?action=gps&key=${data.cle}`;
   return (
     <div className="space-y-4">
+      <InitialisationModule />
       <div className="card p-4">
         <div className="flex items-center gap-2 font-semibold text-slate-900"><Satellite className="h-4 w-4" /> Suivi GPS en arrière-plan</div>
         <p className="mt-1 text-sm text-slate-600">
