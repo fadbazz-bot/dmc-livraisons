@@ -7286,3 +7286,20 @@ function authentifierRequete_(action, params) {
   delete params.token;
   return { email: p.e, role: u.role };
 }
+
+/**
+ * À LANCER UNE SEULE FOIS dans l'éditeur Apps Script (bouton Exécuter) après la mise à jour :
+ * Google affiche l'écran d'autorisation pour toutes les fonctions du module chauffeur
+ * (tâches automatiques, Google Maps, Drive, Gmail, classeur). Ensuite tout se pilote depuis le site.
+ */
+function autoriserModuleChauffeur() {
+  const resultats = [];
+  const essai = function(nom, f) { try { f(); resultats.push("OK   " + nom); } catch (e) { resultats.push("ECHEC " + nom + " : " + e.message); } };
+  essai("Classeur", function() { SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getName(); });
+  essai("Drive", function() { DriveApp.getRootFolder().getName(); });
+  essai("Gmail", function() { GmailApp.getInboxUnreadCount(); });
+  essai("Tâches automatiques", function() { ScriptApp.getProjectTriggers(); });
+  essai("Google Maps", function() { Maps.newDirectionFinder().setOrigin(14.6928, -17.4467).setDestination(14.7167, -17.4677).setMode(Maps.DirectionFinder.Mode.DRIVING).getDirections(); });
+  console.log(resultats.join("\n"));
+  return resultats;
+}
