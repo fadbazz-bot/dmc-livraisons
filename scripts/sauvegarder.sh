@@ -11,4 +11,5 @@ printf '{"scriptId":"%s","rootDir":"."}\n' "$(scriptid_)" > "$DEST/.clasp.json"
 ( cd "$DEST" && clasp_ pull ) || { rouge "Échec de clasp pull (connecté ? clasp login)."; exit 1; }
 rm -f "$DEST/.clasp.json"
 vert "Sauvegarde de la version en ligne enregistrée dans $DEST"
-git add sauvegardes >/dev/null 2>&1 && git commit -m "Sauvegarde de la version en ligne ($STAMP)" >/dev/null 2>&1 && vert "Commit Git créé." || echo "(rien de nouveau à enregistrer dans Git)"
+ID_GIT=""; [ -n "$(git config user.email)" ] || ID_GIT="-c user.name=Claude -c user.email=noreply@anthropic.com"
+git add sauvegardes >/dev/null 2>&1 && git $ID_GIT commit -m "Sauvegarde de la version en ligne ($STAMP)" >/dev/null 2>&1 && vert "Commit Git créé." || echo "(rien de nouveau à enregistrer dans Git)"
