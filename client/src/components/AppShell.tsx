@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { MobileNav, MobileTopBar } from "@/components/MobileNav";
+import { DemoBanner } from "@/components/DemoBanner";
 
 /**
  * Coquille principale de l'application connectée.
@@ -11,6 +12,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex h-[100dvh] overflow-hidden bg-canvas">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <DemoBanner />
         <MobileTopBar />
         <main className="flex-1 overflow-y-auto pb-20 md:pb-0">{children}</main>
       </div>

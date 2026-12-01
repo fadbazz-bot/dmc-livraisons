@@ -54,6 +54,8 @@ import type {
   Utilisateur,
 } from "@/types/domain";
 
+import { cleSession, demoActif } from "@/demo/mode";
+
 const APPS_SCRIPT_URL =
   import.meta.env.VITE_APPS_SCRIPT_URL ||
   "https://script.google.com/macros/s/AKfycbxJ7zAiWOGniCg1dSDRfwEtO8oJifKIMNSaLfPtsoU4C-XT-hJehAc3g-Jx37pWWSyc/exec";
@@ -67,17 +69,33 @@ class ApiError extends Error {
   }
 }
 
+// ─── Mode démo : aucune requête réseau, un faux serveur répond depuis le navigateur ───────────
+
+/** Les liens de suivi « DEMO-… » restent lisibles même sur un autre appareil (la démo se reconstruit à l'identique). */
+function versDemo(action: string, params: Record<string, unknown>): boolean {
+  if (demoActif()) return true;
+  return (action === "getSuiviClient" || action === "avisClient") && String(params.token ?? "").startsWith("DEMO-");
+}
+
+async function appelerDemo<T>(action: string, params: Record<string, unknown>): Promise<T> {
+  const { appelDemo } = await import("@/demo/serveur");
+  try {
+    return await appelDemo<T>(action, params);
+  } catch (e) {
+    throw new ApiError(action, e instanceof Error ? e.message : String(e));
+  }
+}
+
 type Primitive = string | number | boolean | null | undefined;
 type ParamValue = Primitive | object | Primitive[] | object[];
 
 // ─── Session sécurisée ───────────────────────────────────────────────────────
 // Le jeton signé émis à la connexion est joint à chaque appel ; le serveur en déduit l'identité.
-const SESSION_STORAGE_KEY = "dmc.session.v2";
 const ACTIONS_SANS_JETON = new Set(["googleLogin", "pinLogin", "getSuiviClient", "avisClient", "gps"]);
 
 function jetonSession(): string | undefined {
   try {
-    const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+    const raw = localStorage.getItem(cleSession());
     return raw ? (JSON.parse(raw) as { token?: string }).token : undefined;
   } catch {
     return undefined;
@@ -131,6 +149,7 @@ async function parseResponse<T>(action: string, res: Response, jetonEnvoye?: str
 }
 
 async function apiGet<T>(action: string, params: Record<string, ParamValue> = {}): Promise<T> {
+  if (versDemo(action, params)) return appelerDemo<T>(action, params);
   const jeton = ACTIONS_SANS_JETON.has(action) ? undefined : jetonSession();
   const res = await fetch(buildUrl(action, params), {
     method: "GET",
@@ -140,6 +159,7 @@ async function apiGet<T>(action: string, params: Record<string, ParamValue> = {}
 }
 
 async function apiPost<T>(action: string, payload: Record<string, ParamValue> = {}): Promise<T> {
+  if (versDemo(action, payload)) return appelerDemo<T>(action, payload);
   const jeton = ACTIONS_SANS_JETON.has(action) ? undefined : jetonSession();
   const res = await fetch(APPS_SCRIPT_URL, {
     method: "POST",
@@ -157,6 +177,7 @@ async function apiPost<T>(action: string, payload: Record<string, ParamValue> = 
  * application/x-www-form-urlencoded depuis le frontend GitHub Pages).
  */
 async function apiPostForm<T>(action: string, payload: Record<string, string> = {}): Promise<T> {
+  if (versDemo(action, payload)) return appelerDemo<T>(action, payload);
   const body = new URLSearchParams();
   body.set("action", action);
   for (const [k, v] of Object.entries(payload)) {

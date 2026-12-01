@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, EVENT_SESSION_EXPIREE } from "@/api/appsScript";
 import type { AuthSession } from "@/types/domain";
-
-const STORAGE_KEY = "dmc.session.v2";
+import { activerDemo, cleSession, demoActif, desactiverDemo } from "@/demo/mode";
+import { sessionDemo } from "@/demo/comptes";
+import { queryClient } from "@/lib/queryClient";
 
 interface AuthContextValue {
   user: AuthSession | null;
@@ -11,6 +12,11 @@ interface AuthContextValue {
   loginWithGoogle: (credential: string) => Promise<AuthSession>;
   loginWithPin: (site: string, pin: string) => Promise<AuthSession>;
   logout: () => void;
+  /** Mode démo : données fictives, aucun contact avec le vrai serveur */
+  demo: boolean;
+  entrerDemo: (cle: string) => void;
+  changerCompteDemo: (cle: string) => void;
+  quitterDemo: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -18,7 +24,7 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 function readPersistedSession(): AuthSession | null {
   if (typeof window === "undefined") return null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(cleSession());
     if (!raw) return null;
     const s = JSON.parse(raw) as AuthSession;
     // Le rôle « contrôleur » a été fusionné dans « coordinateur » (anciennes sessions déjà ouvertes)
@@ -32,9 +38,9 @@ function readPersistedSession(): AuthSession | null {
 function writePersistedSession(session: AuthSession | null): void {
   if (typeof window === "undefined") return;
   if (session) {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+    localStorage.setItem(cleSession(), JSON.stringify(session));
   } else {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(cleSession());
   }
 }
 
@@ -42,6 +48,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthSession | null>(() => readPersistedSession());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [demo, setDemo] = useState<boolean>(() => demoActif());
 
   // Re-synchronise localStorage à chaque changement
   useEffect(() => {
@@ -91,6 +98,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.google?.accounts.id.disableAutoSelect();
   }, []);
 
+  /** Ouvre la démo sur un compte fictif. La vraie session (autre clé de stockage) n'est jamais touchée. */
+  const ouvrirCompteDemo = useCallback((cle: string) => {
+    const session = sessionDemo(cle);
+    queryClient.clear();
+    writePersistedSession(session);
+    setUser(session);
+    setError(null);
+    window.location.hash = "#/";
+  }, []);
+
+  const entrerDemo = useCallback((cle: string) => {
+    activerDemo();
+    setDemo(true);
+    ouvrirCompteDemo(cle);
+  }, [ouvrirCompteDemo]);
+
+  const changerCompteDemo = useCallback((cle: string) => ouvrirCompteDemo(cle), [ouvrirCompteDemo]);
+
+  const quitterDemo = useCallback(() => {
+    desactiverDemo();
+    try { indexedDB.deleteDatabase("dmc-chauffeur-demo"); } catch { /* sans effet */ }
+    queryClient.clear();
+    setDemo(false);
+    setUser(readPersistedSession());
+    setError(null);
+    window.location.hash = "#/";
+  }, []);
+
   // Session expirée ou sans jeton (ex. connexion ouverte avant la mise en place des sessions sécurisées)
   useEffect(() => {
     const surExpiration = (ev: Event) => {
@@ -106,8 +141,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, error, loginWithGoogle, loginWithPin, logout }),
-    [user, loading, error, loginWithGoogle, loginWithPin, logout],
+    () => ({ user, loading, error, loginWithGoogle, loginWithPin, logout, demo, entrerDemo, changerCompteDemo, quitterDemo }),
+    [user, loading, error, loginWithGoogle, loginWithPin, logout, demo, entrerDemo, changerCompteDemo, quitterDemo],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

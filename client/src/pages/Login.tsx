@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Truck, KeyRound, AlertCircle } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
+import { DemoPicker } from "@/components/DemoPicker";
 
 type Tab = "google" | "pin";
 
@@ -16,7 +17,7 @@ const ETAPES = [
 ];
 
 export default function LoginPage() {
-  const { loginWithGoogle, loginWithPin, loading, error } = useAuth();
+  const { loginWithGoogle, loginWithPin, loading, error, demo } = useAuth();
   const [tab, setTab] = useState<Tab>("google");
   const [pinSite, setPinSite] = useState<string>("Dakar");
   const [pin, setPin] = useState("");
@@ -241,6 +242,8 @@ export default function LoginPage() {
               </button>
             </form>
           )}
+
+          <DemoPicker ouvert={demo} />
 
           <p className="mt-10 text-center text-xs text-slate-400 lg:hidden">
             © {new Date().getFullYear()} DMC Sénégal

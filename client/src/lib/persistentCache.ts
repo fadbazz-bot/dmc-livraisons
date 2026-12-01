@@ -10,7 +10,10 @@
  * Au mount, on l'hydrate via le paramètre `initialData` de useQuery.
  */
 
-const PREFIX = "dmc.cache.v1.";
+import { PREFIXE_CACHE_DEMO, PREFIXE_CACHE_REEL, demoActif } from "@/demo/mode";
+
+/** La démo a son propre cache : elle ne lit ni n'écrase jamais celui de la vraie application. */
+const prefixe = () => (demoActif() ? PREFIXE_CACHE_DEMO : PREFIXE_CACHE_REEL);
 
 interface Envelope<T> {
   v: T;
@@ -20,7 +23,7 @@ interface Envelope<T> {
 export function cacheGet<T>(key: string, maxAgeMs = 24 * 3600 * 1000): T | undefined {
   if (typeof window === "undefined") return undefined;
   try {
-    const raw = localStorage.getItem(PREFIX + key);
+    const raw = localStorage.getItem(prefixe() + key);
     if (!raw) return undefined;
     const env = JSON.parse(raw) as Envelope<T>;
     if (Date.now() - env.ts > maxAgeMs) return undefined;
@@ -34,7 +37,7 @@ export function cacheSet<T>(key: string, value: T): void {
   if (typeof window === "undefined") return;
   try {
     const env: Envelope<T> = { v: value, ts: Date.now() };
-    localStorage.setItem(PREFIX + key, JSON.stringify(env));
+    localStorage.setItem(prefixe() + key, JSON.stringify(env));
   } catch {
     // Quota plein ou JSON cyclique — on ignore, c'est juste un cache
   }
@@ -43,11 +46,11 @@ export function cacheSet<T>(key: string, value: T): void {
 export function cacheClear(key?: string): void {
   if (typeof window === "undefined") return;
   if (key) {
-    localStorage.removeItem(PREFIX + key);
+    localStorage.removeItem(prefixe() + key);
     return;
   }
   Object.keys(localStorage)
-    .filter((k) => k.startsWith(PREFIX))
+    .filter((k) => k.startsWith(prefixe()))
     .forEach((k) => localStorage.removeItem(k));
 }
 
@@ -73,7 +76,7 @@ export function persistedCache<T>(key: string, maxAgeMs = 24 * 3600 * 1000) {
 function cacheTs(key: string): number {
   if (typeof window === "undefined") return 0;
   try {
-    const raw = localStorage.getItem(PREFIX + key);
+    const raw = localStorage.getItem(prefixe() + key);
     if (!raw) return 0;
     return (JSON.parse(raw) as Envelope<unknown>).ts;
   } catch {

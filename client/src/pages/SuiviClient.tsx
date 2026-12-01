@@ -33,8 +33,10 @@ function rangEtape(statut: StatutMission | undefined): number {
 }
 
 function Enveloppe({ children }: { children: React.ReactNode }) {
+  const demo = window.location.hash.includes("/suivi/DEMO-");
   return (
     <div className="min-h-screen bg-slate-100">
+      {demo && <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-semibold text-amber-950">Page de démonstration — données fictives</div>}
       <header className="bg-[#1a3a5c] px-5 pb-10 pt-6 text-white">
         <div className="mx-auto flex max-w-xl items-center justify-between">
           <div>

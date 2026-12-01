@@ -42,6 +42,15 @@ function Redirect({ to }: { to: string }) {
   return null;
 }
 
+/** Adresse directe de la démo (#/demo) : ouvre le profil administrateur de démonstration. */
+function DemoEntree() {
+  const { entrerDemo } = useAuth();
+  useEffect(() => {
+    entrerDemo("admin");
+  }, [entrerDemo]);
+  return null;
+}
+
 function AppRouter() {
   const { user } = useAuth();
   // Le chef flotte est redirigé sur /flotte/aujourdhui à l'ouverture
@@ -109,6 +118,7 @@ export default function App() {
       <Switch>
         {/* Page publique du client final : aucune connexion, accès par lien expirable */}
         <Route path="/suivi/:token" component={SuiviClientPage} />
+        <Route path="/demo" component={DemoEntree} />
         <Route component={AuthenticatedApp} />
       </Switch>
     </Router>

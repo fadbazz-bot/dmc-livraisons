@@ -15,6 +15,7 @@ import { ScanQr, lireQrBon } from "@/components/ScanQr";
 import { ModaleControleVehicule, ModalePlein } from "@/components/chauffeur/ModalesVehicule";
 import { TourneeCard } from "@/components/chauffeur/TourneeCard";
 import { distanceM, formatDistance, positionPrecise } from "@/lib/geo";
+import { demoActif } from "@/demo/mode";
 import { ajouterFile, effacerRefus, estErreurReseau, lireFile, lireRefus, viderFile, type Refus } from "@/lib/chauffeurQueue";
 import { LIBELLES_RESERVE, type ActionChauffeur, type ControleVehiculeInput, type EtapeChauffeur, type MissionChauffeur, type PleinInput, type StatutMission, type TypeReserve } from "@/types/chauffeur";
 import { cn } from "@/lib/cn";
@@ -345,7 +346,7 @@ export default function ChauffeurPage() {
             onLien={() => partagerLien(m)}
             onRecupere={() => agir(`Récupéré ${m.client}`, "recupere", [m.expId])}
             onArrive={async () => {
-              if (m.point) {
+              if (m.point && !demoActif()) {
                 // Prévient avant d'envoyer : le serveur refusera de toute façon si on est trop loin
                 try {
                   const p = await positionPrecise(10000);
@@ -565,7 +566,7 @@ function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
 
   // Dès l'ouverture : sommes-nous bien chez le client ?
   useEffect(() => {
-    if (!m.point) return;
+    if (!m.point || demoActif()) return; // démo : position fictive, on ne contrôle pas la proximité
     let vivant = true;
     positionPrecise(10000).then((p) => {
       const d = distanceM(p, m.point!);

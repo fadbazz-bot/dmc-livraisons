@@ -1,4 +1,5 @@
 import type { PositionAppareil } from "@/types/chauffeur";
+import { demoActif } from "@/demo/mode";
 
 /** Distance entre deux points GPS, en mètres. */
 export function distanceM(a: { lat: number; lon: number }, b: { lat: number; lon: number }): number {
@@ -31,6 +32,8 @@ function messageErreur(e: GeolocationPositionError): string {
  * la meilleure mesure, en s'arrêtant dès qu'elle est assez précise.
  */
 export function positionPrecise(maxMs = 15000, cible = 40): Promise<PositionAppareil> {
+  // Démo : position fictive immédiate (pas de demande d'autorisation, fonctionne en intérieur)
+  if (demoActif()) return Promise.resolve({ lat: 14.7392, lon: -17.4467, accuracy: 8, fixTs: Date.now() });
   return new Promise((resolve, reject) => {
     if (!("geolocation" in navigator)) {
       reject(new Error("Cet appareil ne permet pas la localisation."));

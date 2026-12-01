@@ -6,7 +6,10 @@
 import type { ActionChauffeur } from "@/types/chauffeur";
 import { ApiError } from "@/api/appsScript";
 
-const DB = "dmc-chauffeur";
+import { demoActif } from "@/demo/mode";
+
+/** La file hors ligne de la démo est séparée : une action de démonstration ne part jamais vers le vrai serveur. */
+const nomBase = () => (demoActif() ? "dmc-chauffeur-demo" : "dmc-chauffeur");
 const FILE = "file";
 const REFUS = "refus";
 
@@ -19,7 +22,7 @@ export interface Refus {
 
 function ouvrir(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const r = indexedDB.open(DB, 1);
+    const r = indexedDB.open(nomBase(), 1);
     r.onupgradeneeded = () => {
       const db = r.result;
       if (!db.objectStoreNames.contains(FILE)) db.createObjectStore(FILE, { keyPath: "clientId" });
