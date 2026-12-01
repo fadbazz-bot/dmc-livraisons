@@ -23,6 +23,9 @@ import {
   MapPin,
   Route as RouteIcon,
   Smartphone,
+  Scale,
+  Siren,
+  FileText,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { Role } from "@/types/domain";
@@ -61,8 +64,11 @@ export const FLOTTE_SOUS_MENU: NavChild[] = [
   { to: "/flotte/trajets",         label: "Trajets & preuves", icon: RouteIcon,   section: "Chauffeurs" },
   { to: "/flotte/chauffeurs-kpi",  label: "Notation chauffeurs", icon: Award,     section: "Chauffeurs" },
   { to: "/flotte/vehicules",       label: "Véhicules",       icon: Fuel,          section: "Chauffeurs" },
+  { to: "/flotte/chargements",     label: "Chargements",     icon: Scale,         section: "Chauffeurs" },
+  { to: "/flotte/accidents",       label: "Accidents",       icon: Siren,         section: "Chauffeurs" },
   { to: "/flotte/effectuees",      label: "Effectuées",      icon: CheckCircle2,  section: "Suivi" },
   { to: "/flotte/non-conformites", label: "Retards & LOI 10h", icon: AlertTriangle, section: "Suivi" },
+  { to: "/flotte/rapport",         label: "Rapport du jour", icon: FileText,      section: "Suivi" },
   { to: "/flotte/kpi",             label: "KPI",             icon: BarChart3,     section: "Suivi" },
   { to: "/flotte/import-nav",      label: "Import NAV",      icon: FileUp,        section: "Gestion" },
   { to: "/flotte/referentiels",    label: "Référentiels",    icon: Database,      section: "Gestion" },

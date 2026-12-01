@@ -8,7 +8,8 @@ import type {
 } from "@/types/domain";
 import type {
   FlotteLiveReponse, KpiChauffeur, MissionResume, MissionsChauffeurReponse, PreuveLivraison, StatutMission, SuiviClientReponse,
-  TrajetChauffeurReponse, VehiculeFlotte, LienSuivi, TourneeOptimale,
+  TrajetChauffeurReponse, VehiculeFlotte, LienSuivi, TourneeOptimale, RapportQuotidien, LigneRapportChauffeur, IncidentRapport, ControleResume,
+  Chargement, ResumeChargements, Accident,
 } from "@/types/chauffeur";
 import { LIBELLES_RESERVE } from "@/types/chauffeur";
 import type { FriseLivraison, NonConformite } from "@/api/appsScript";
@@ -394,6 +395,105 @@ function kpiChauffeurs(p: any): { dateDebut: string; dateFin: string; chauffeurs
   return { dateDebut: debut, dateFin: fin, chauffeurs: out.sort((a, b) => (b.score ?? -1) - (a.score ?? -1)) };
 }
 
+// ─── Tonnage, remplissage, rapport quotidien ────────────────────────────────────────
+
+const CIBLE_REMPLISSAGE = 80;
+const JOURNEE_NORMALE_H = 9;
+
+function ajouterChargement(d: { type: "interne" | "sous_traitant"; chauffeur: string; plaque: string; transporteur: string; capaciteT: number | null; tonnageT: number; nbLivraisons: number | null; remarque: string; ticket?: string; par: string; date?: string }) {
+  const s = etat();
+  const now = Date.now();
+  const id = prochainId("CHG");
+  const taux = d.capaciteT && d.capaciteT > 0 ? arrondi((d.tonnageT / d.capaciteT) * 100, 1) : null;
+  if (d.ticket) fichiersMemoire.set(`TKT-${id}`, d.ticket);
+  s.chargements.unshift({
+    id, date: d.date || aujourdhui(), at: iso(now), type: d.type, chauffeur: d.chauffeur, plaque: d.plaque, transporteur: d.transporteur, capaciteT: d.capaciteT, tonnageT: d.tonnageT, tauxPct: taux,
+    nbLivraisons: d.nbLivraisons, remarque: d.remarque, fichier: d.ticket ? `TKT-${id}` : "", par: d.par,
+  });
+  if (taux !== null && taux > 100) s.alertes.unshift({ at: iso(now), type: "SURCHARGE", chauffeur: d.chauffeur, expId: "", titre: `Camion en surcharge — ${d.plaque}`, texte: `${d.tonnageT} t chargées pour ${d.capaciteT} t de capacité (${taux} %).` });
+  sauver();
+  return { ok: true, id, tauxPct: taux };
+}
+
+function resumeChargements(l: Chargement[]): { total: ResumeChargements; interne: ResumeChargements; sousTraitant: ResumeChargements; ciblePct: number } {
+  const agr = (x: Chargement[]): ResumeChargements => {
+    const avec = x.filter((c) => c.capaciteT && c.capaciteT > 0);
+    const cap = avec.reduce((a, c) => a + (c.capaciteT ?? 0), 0), t = avec.reduce((a, c) => a + c.tonnageT, 0);
+    return { nb: x.length, tonnageT: arrondi(x.reduce((a, c) => a + c.tonnageT, 0), 1), tauxPct: cap > 0 ? arrondi((t / cap) * 100, 1) : null,
+      sousRemplis: avec.filter((c) => (c.tauxPct ?? 0) < CIBLE_REMPLISSAGE).length, surcharges: avec.filter((c) => (c.tauxPct ?? 0) > 100).length };
+  };
+  return { total: agr(l), interne: agr(l.filter((c) => c.type === "interne")), sousTraitant: agr(l.filter((c) => c.type === "sous_traitant")), ciblePct: CIBLE_REMPLISSAGE };
+}
+
+function rapportQuotidien(dateIn?: string): RapportQuotidien {
+  const s = etat();
+  const date = dateIn || aujourdhui();
+  const estAuj = date === aujourdhui();
+  const now = Date.now();
+  const heure = (t: string | number | null) => (t ? new Date(t).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dakar" }) : "");
+  const jourT = (t: string | null) => (t ? jourDe(Date.parse(t)) : "");
+  const ints = internes();
+  const prevues = ints.filter((e) => e.dateLivraisonPrevue === date);
+  const livrees = ints.filter((e) => e.mission?.statut === "livre" && jourT(e.mission.tLivre) === date);
+  const echecs = ints.filter((e) => e.mission?.statut === "echec" && jourT(e.mission.tEchec) === date);
+  const aTemps = livrees.filter((e) => !e.dateLivraisonPrevue || date <= e.dateLivraisonPrevue).length;
+  const chg = s.chargements.filter((c) => c.date === date);
+  const accs = s.accidents.filter((a) => a.date === date);
+  const lignes: LigneRapportChauffeur[] = [];
+  for (const ch of s.chauffeurs) {
+    const ctr = s.controles.filter((c) => c.plaque === ch.plaque && c.date === date);
+    const dep = ctr.find((c) => c.type === "depart"), ret = [...ctr].reverse().find((c) => c.type === "retour");
+    const j = estAuj ? s.journees[ch.id] : null;
+    const debutMs = j?.debut ? Date.parse(j.debut) : !estAuj && dep ? Date.parse(dep.at) : null;
+    let finMs: number | null = j?.fin ? Date.parse(j.fin) : !estAuj && ret ? Date.parse(ret.at) : null;
+    let estimee = false;
+    if (debutMs && !finMs && estAuj) { finMs = ret ? Date.parse(ret.at) : now; estimee = true; }
+    const dureeH = debutMs && finMs ? arrondi((finMs - debutMs) / 3600000, 1) : null;
+    const mes = ints.filter((e) => e.chauffeurFlotteId === ch.id);
+    const mLiv = livrees.filter((e) => e.chauffeurFlotteId === ch.id), mEch = echecs.filter((e) => e.chauffeurFlotteId === ch.id);
+    const mesChg = chg.filter((c) => c.type === "interne" && c.plaque === ch.plaque);
+    const cap = mesChg.reduce((a, c) => a + (c.capaciteT ?? 0), 0);
+    const resume = (c: typeof dep): ControleResume => c
+      ? { fait: true, heure: heure(c.at), km: c.km, carburant: c.carburant, etat: c.etat, proprete: c.proprete, photosCompteur: c.fichiersCompteur.length, photosEtat: c.fichiers.length }
+      : { fait: false };
+    const kmGps = debutMs ? Math.round(trajetDuJour(ch.id, date).kmReel) : null;
+    const ligne: LigneRapportChauffeur = {
+      id: ch.id, nom: ch.nom, plaque: ch.plaque,
+      journee: { debut: debutMs ? iso(debutMs) : null, fin: finMs ? iso(finMs) : null, finEstimee: estimee, dureeH, heuresSup: dureeH === null ? 0 : Math.max(0, arrondi(dureeH - JOURNEE_NORMALE_H, 1)) },
+      kmGps, kmCompteur: dep && ret ? ret.km - dep.km : null, controleDepart: resume(dep), controleRetour: resume(ret),
+      prevues: mes.filter((e) => e.dateLivraisonPrevue === date).length, livrees: mLiv.length, echecs: mEch.length, reserves: mLiv.filter((e) => e.mission?.reserves).length, sansBl: 0,
+      tonnageT: arrondi(mesChg.reduce((a, c) => a + c.tonnageT, 0), 2), capaciteT: cap > 0 ? cap : null,
+      tauxPct: cap > 0 ? arrondi((mesChg.filter((c) => c.capaciteT).reduce((a, c) => a + c.tonnageT, 0) / cap) * 100, 1) : null,
+      accidents: accs.filter((a) => a.plaque === ch.plaque).length,
+    };
+    if (ligne.journee.debut || ligne.prevues || ligne.livrees || ligne.echecs || ligne.tonnageT || ligne.controleDepart.fait || ligne.accidents) lignes.push(ligne);
+  }
+  const incidents: IncidentRapport[] = [];
+  echecs.forEach((e) => incidents.push({ type: "echec", heure: heure(e.mission!.tEchec), chauffeur: e.chauffeur ?? "", titre: `Livraison impossible — ${e.nomClient}`, detail: e.mission!.echecMotif }));
+  livrees.filter((e) => e.mission?.reserves).forEach((e) => incidents.push({ type: "reserve", heure: heure(e.mission!.tLivre), chauffeur: e.chauffeur ?? "", titre: `Réserve du client — ${e.nomClient}`, detail: e.mission!.reserves }));
+  livrees.filter((e) => !e.mission?.signee).forEach((e) => incidents.push({ type: "signature", heure: heure(e.mission!.tLivre), chauffeur: e.chauffeur ?? "", titre: `Livré sans signature — ${e.nomClient}`, detail: "" }));
+  accs.forEach((a) => incidents.push({ type: "accident", heure: heure(a.at), chauffeur: a.chauffeur, titre: `ACCIDENT — ${a.plaque} (${a.gravite === "corporel" ? "Avec blessé(s)" : a.gravite === "materiel" ? "Dégâts matériels" : "Léger"})`, detail: `${a.description}${a.adresse ? " — " + a.adresse : ""}` }));
+  s.controles.filter((c) => c.date === date && c.etat !== "ok").forEach((c) => incidents.push({ type: "vehicule", heure: heure(c.at), chauffeur: c.chauffeur, titre: `${c.etat === "dommage" ? "Dommage" : "Problème mécanique"} — ${c.plaque}`, detail: c.remarque }));
+  s.controles.filter((c) => c.date === date && c.proprete === "sale").forEach((c) => incidents.push({ type: "proprete", heure: heure(c.at), chauffeur: c.chauffeur, titre: `Camion sale — ${c.plaque}`, detail: `Contrôle ${c.type === "depart" ? "de départ" : "de retour"}` }));
+  chg.filter((c) => (c.tauxPct ?? 0) > 100).forEach((c) => incidents.push({ type: "surcharge", heure: heure(c.at), chauffeur: c.chauffeur, titre: `Surcharge — ${c.plaque}`, detail: `${c.tonnageT} t pour ${c.capaciteT} t (${c.tauxPct} %)` }));
+  s.alertes.filter((a) => jourT(a.at) === date && !["ACCIDENT", "VEHICULE", "RESERVE", "PROPRETE", "SURCHARGE"].includes(a.type)).forEach((a) => incidents.push({ type: a.type.toLowerCase(), heure: heure(a.at), chauffeur: a.chauffeur, titre: a.titre, detail: a.texte }));
+  incidents.sort((a, b) => a.heure.localeCompare(b.heure));
+  const somme = resumeChargements(chg);
+  const tot = livrees.length + echecs.length;
+  const restantes = prevues.filter((e) => e.mission?.statut !== "livre");
+  return {
+    date, activite: !!(lignes.length || prevues.length || chg.length || accs.length),
+    resume: {
+      prevues: prevues.length, livrees: livrees.length, echecs: echecs.length, restantes: restantes.length, tauxReussitePct: pct(livrees.length, tot), ponctualitePct: pct(aTemps, livrees.length),
+      chauffeursActifs: lignes.filter((l) => l.journee.debut).length, km: lignes.reduce((a, l) => a + (l.kmGps ?? 0), 0), heuresSup: arrondi(lignes.reduce((a, l) => a + l.journee.heuresSup, 0), 1),
+      controlesManquants: lignes.filter((l) => l.journee.debut && (!l.controleDepart.fait || (l.journee.fin && !l.journee.finEstimee && !l.controleRetour.fait))).length,
+      tonnageT: somme.total.tonnageT, tauxRemplissagePct: somme.total.tauxPct, sousRemplis: somme.total.sousRemplis, surcharges: somme.total.surcharges, accidents: accs.length,
+    },
+    chauffeurs: lignes, sousTraitants: chg.filter((c) => c.type === "sous_traitant"),
+    restantes: restantes.map((e) => ({ expId: e.id, client: e.nomClient, chauffeur: e.chauffeur ?? "Non attribuée" })), incidents, ciblePct: CIBLE_REMPLISSAGE, journeeNormaleH: JOURNEE_NORMALE_H,
+  };
+}
+
 function vehiculesRapport(p: any): { dateDebut: string; dateFin: string; vehicules: VehiculeFlotte[] } {
   const s = etat();
   const fin = p.dateFin || aujourdhui();
@@ -414,7 +514,7 @@ function vehiculesRapport(p: any): { dateDebut: string; dateFin: string; vehicul
     const restant = param.intervalleKm !== null && param.dernierEntretienKm !== null ? param.dernierEntretienKm + param.intervalleKm - param.compteurKm : null;
     const statut: VehiculeFlotte["entretien"]["statut"] = restant === null ? "inconnu" : restant < 0 ? "depasse" : restant < 600 ? "bientot" : "ok";
     return {
-      plaque: ch.plaque, libelle: param.libelle, chauffeurs: [ch.nom], kmGps, kmCompteur, dernierKm: param.compteurKm, litres, montant, pleins: pleins.length,
+      plaque: ch.plaque, libelle: param.libelle, capaciteT: param.capaciteT, chauffeurs: [ch.nom], kmGps, kmCompteur, dernierKm: param.compteurKm, litres, montant, pleins: pleins.length,
       consoL100: litres && baseKm > 50 ? arrondi((litres / baseKm) * 100, 1) : null, coutKm: montant && baseKm > 50 ? Math.round(montant / baseKm) : null,
       entretien: { statut, intervalleKm: param.intervalleKm, dernierKm: param.dernierEntretienKm, dernierDate: param.dernierEntretienDate, restantKm: restant },
       controles: { departs: ctr.filter((c) => c.type === "depart").length, retours: ctr.filter((c) => c.type === "retour").length, anomalies: ctr.filter((c) => c.etat !== "ok").length },
@@ -543,6 +643,7 @@ function actionJalon(email: string, p: any): any {
         const photos: string[] = Array.isArray(p.photos) ? p.photos : [];
         m.nbPhotos = Math.max(1, photos.length);
         photos.forEach((d, i) => fichiersMemoire.set(`LIV-${e.id}-${i + 1}`, d));
+        (Array.isArray(p.photosBl) ? p.photosBl : []).forEach((d: string) => fichiersMemoire.set(`BLS-${e.id}`, d));
         m.signee = !!p.signature;
         if (p.signature) fichiersMemoire.set(`SIG-${e.id}`, p.signature);
         m.signataire = String(p.signataire || "").trim();
@@ -905,7 +1006,7 @@ async function traiter(action: string, p: any): Promise<any> {
         chauffeur: { id: ch.id, nom: ch.nom, plaque: ch.plaque, codeGps: ch.codeGps ?? "" },
         journee: j?.debut ? { debut: j.debut, fin: j.fin, actif: !j.fin, kmReel: j.kmReel } : null,
         gps: pos ? { dernierPointAt: pos.at, ageMin: pos.ageMin, precisionM: pos.precisionM, batterie: pos.batterie } : null,
-        missions, params: { rayonDefautM: 150, photosMin: 1, photosMax: 8, silenceMin: 10 },
+        missions, params: { rayonDefautM: 150, photosMin: 1, photosMax: 8, silenceMin: 10, blObligatoire: true },
       };
       return rep;
     }
@@ -928,12 +1029,97 @@ async function traiter(action: string, p: any): Promise<any> {
     case "chauffeurControleVehicule": {
       const ch = chauffeurParEmail(p.acteurEmail);
       if (!ch) throw new Error("Chauffeur inconnu");
-      s.controles.push({ id: prochainId("CTRL"), chauffeur: ch.nom, plaque: ch.plaque, date: aujourdhui(), type: p.type, at: iso(now), km: Number(p.km), carburant: p.carburant, etat: p.etat, remarque: p.remarque ?? "", fichiers: (p.photos ?? []).map((_: string, i: number) => `CTRL-${now}-${i}`), lat: p.position?.lat ?? null, lon: p.position?.lon ?? null });
-      (p.photos ?? []).forEach((d: string, i: number) => fichiersMemoire.set(`CTRL-${now}-${i}`, d));
+      const id = prochainId("CTRL");
+      const cpt: string[] = p.photosCompteur ?? [], etatPh: string[] = p.photos ?? [];
+      if (!cpt.length) throw new Error("Photographiez le tableau de bord (compteur kilométrique)");
+      if (etatPh.length < 2) throw new Error("Prenez au moins 2 photos du camion (avant, arrière, côtés)");
+      if (!p.proprete) throw new Error("Indiquez la propreté du camion");
+      cpt.forEach((d, i) => fichiersMemoire.set(`CPT-${id}-${i}`, d));
+      etatPh.forEach((d, i) => fichiersMemoire.set(`ETAT-${id}-${i}`, d));
+      s.controles.push({ id, chauffeur: ch.nom, plaque: ch.plaque, date: aujourdhui(), type: p.type, at: iso(now), km: Number(p.km), carburant: p.carburant, etat: p.etat, remarque: p.remarque ?? "",
+        fichiers: etatPh.map((_, i) => `ETAT-${id}-${i}`), fichiersCompteur: cpt.map((_, i) => `CPT-${id}-${i}`), proprete: p.proprete, lat: p.position?.lat ?? null, lon: p.position?.lon ?? null });
       s.vehicules[ch.plaque].compteurKm = Math.max(s.vehicules[ch.plaque].compteurKm, Number(p.km));
       if (p.etat !== "ok") s.alertes.unshift({ at: iso(now), type: "VEHICULE", chauffeur: ch.nom, expId: "", titre: `Anomalie véhicule — ${ch.plaque}`, texte: p.remarque || "Anomalie signalée au contrôle." });
+      if (p.proprete === "sale") s.alertes.unshift({ at: iso(now), type: "PROPRETE", chauffeur: ch.nom, expId: "", titre: `Camion sale — ${ch.plaque}`, texte: `${ch.nom} a déclaré le camion sale lors du contrôle.` });
+      sauver();
+      return { ok: true, id };
+    }
+    case "chauffeurChargement": {
+      const ch = chauffeurParEmail(p.acteurEmail);
+      if (!ch) throw new Error("Chauffeur inconnu");
+      const t = Number(String(p.tonnage).replace(",", "."));
+      if (!isFinite(t) || t <= 0 || t > 100) throw new Error("Indiquez le tonnage chargé, en tonnes (ex. 8,5)");
+      return ajouterChargement({ type: "interne", chauffeur: ch.nom, plaque: ch.plaque, transporteur: "DMC", capaciteT: s.vehicules[ch.plaque].capaciteT, tonnageT: arrondi(t, 2),
+        nbLivraisons: missionsDe(ch.id).filter((e) => e.dateLivraisonPrevue === aujourdhui()).length, remarque: p.remarque ?? "", ticket: p.photoTicket, par: ch.nom });
+    }
+    case "flotteChargement": {
+      const t = Number(String(p.tonnage).replace(",", "."));
+      if (!isFinite(t) || t <= 0 || t > 100) throw new Error("Indiquez le tonnage chargé, en tonnes");
+      if (p.type === "sous_traitant") {
+        const cap = Number(String(p.capaciteT).replace(",", "."));
+        if (!String(p.plaque || "").trim()) throw new Error("Indiquez la plaque du camion");
+        if (!String(p.transporteur || "").trim()) throw new Error("Indiquez le transporteur (société sous-traitante)");
+        if (!isFinite(cap) || cap <= 0) throw new Error("Indiquez la capacité du camion (charge utile, en tonnes)");
+        return ajouterChargement({ type: "sous_traitant", chauffeur: p.chauffeurNom ?? "", plaque: String(p.plaque).toUpperCase(), transporteur: p.transporteur, capaciteT: cap, tonnageT: arrondi(t, 2),
+          nbLivraisons: p.nbLivraisons ?? null, remarque: p.remarque ?? "", ticket: p.photoTicket, par: u?.nom ?? "", date: p.date });
+      }
+      const ch = s.chauffeurs.find((c) => c.id === p.chauffeurId);
+      if (!ch) throw new Error("Chauffeur introuvable");
+      return ajouterChargement({ type: "interne", chauffeur: ch.nom, plaque: ch.plaque, transporteur: "DMC", capaciteT: s.vehicules[ch.plaque].capaciteT, tonnageT: arrondi(t, 2),
+        nbLivraisons: missionsDe(ch.id).filter((e) => e.dateLivraisonPrevue === (p.date || aujourdhui())).length, remarque: p.remarque ?? "", ticket: p.photoTicket, par: u?.nom ?? "", date: p.date });
+    }
+    case "getChargements": {
+      const fin = p.dateFin || aujourdhui(), debut = p.dateDebut || jourDe(Date.parse(fin) - 29 * J);
+      const liste = s.chargements.filter((c) => dansPeriode(c.date, debut, fin)).sort((a, b) => b.at.localeCompare(a.at));
+      const sug = new Map<string, { plaque: string; transporteur: string; capaciteT: number | null; chauffeur: string }>();
+      s.chargements.filter((c) => c.type === "sous_traitant").forEach((c) => sug.set(c.plaque, { plaque: c.plaque, transporteur: c.transporteur, capaciteT: c.capaciteT, chauffeur: c.chauffeur }));
+      return { dateDebut: debut, dateFin: fin, chargements: liste, resume: resumeChargements(liste), sousTraitants: [...sug.values()] };
+    }
+    case "supprimerChargement": { s.chargements = s.chargements.filter((c) => c.id !== p.id); sauver(); return { ok: true }; }
+    case "chauffeurAccident": {
+      const ch = chauffeurParEmail(p.acteurEmail);
+      if (!ch) throw new Error("Chauffeur inconnu");
+      if (String(p.description || "").trim().length < 5) throw new Error("Décrivez ce qui s'est passé");
+      const photos: string[] = p.photos ?? [];
+      if (photos.length < 1) throw new Error("Prenez au moins 1 photo (dégâts, lieu, véhicules concernés)");
+      const id = prochainId("ACC");
+      photos.forEach((d, i) => fichiersMemoire.set(`${id}-${i + 1}`, d));
+      const pos = p.position;
+      const encours = missionsDe(ch.id).filter((e) => e.mission && (e.mission.statut === "recupere" || e.mission.statut === "arrive")).map((e) => e.nomClient);
+      const a: Accident = {
+        id, at: iso(now), date: aujourdhui(), chauffeur: ch.nom, plaque: ch.plaque, gravite: p.gravite, description: String(p.description).trim(), blesses: !!p.blesses || p.gravite === "corporel",
+        tiers: !!p.tiers, tiersInfo: p.tiersInfo ?? "", police: !!p.police, roulant: p.roulant !== false, lat: pos?.lat ?? null, lon: pos?.lon ?? null, precisionM: pos?.accuracy ? Math.round(pos.accuracy) : null,
+        sourcePosition: pos ? "appareil" : "suivi GPS (dernière position)", adresse: pos ? "Avenue Cheikh Anta Diop, Dakar (adresse fictive de démonstration)" : "", fichiers: photos.map((_, i) => `${id}-${i + 1}`),
+        livraisonsEnCours: encours.join(" | "), statut: "ouvert", suite: "",
+      };
+      s.accidents.unshift(a);
+      s.alertes.unshift({ at: iso(now), type: "ACCIDENT", chauffeur: ch.nom, expId: "", titre: `ACCIDENT — ${ch.plaque} (${ch.nom})`, texte: `${a.description}${a.roulant ? "" : " — VÉHICULE IMMOBILISÉ"}` });
+      sauver();
+      return { ok: true, id };
+    }
+    case "getAccidents": {
+      const fin = p.dateFin || aujourdhui(), debut = p.dateDebut || jourDe(Date.parse(fin) - 89 * J);
+      const l = s.accidents.filter((a) => dansPeriode(a.date, debut, fin)).sort((a, b) => b.at.localeCompare(a.at));
+      return { dateDebut: debut, dateFin: fin, accidents: l, ouverts: l.filter((a) => a.statut !== "clos").length };
+    }
+    case "majAccident": {
+      const a = s.accidents.find((x) => x.id === p.id);
+      if (!a) throw new Error("Accident introuvable");
+      if (["ouvert", "en_cours", "clos"].includes(p.statut)) a.statut = p.statut;
+      const note = String(p.note || "").trim();
+      if (note) a.suite = (a.suite ? a.suite + "\n" : "") + `${hhmm(iso(now))} ${aujourdhui()} — ${u?.nom ?? ""} : ${note}`;
       sauver();
       return { ok: true };
+    }
+    case "getRapportQuotidien": return rapportQuotidien(p.date);
+    case "envoyerRapportQuotidien": return { ok: true, destinataires: p.moiSeulement ? 1 : Math.max(1, s.rapportDest.length || 3) };
+    case "getParamsRapport": return { destinataires: s.rapportDest.length ? s.rapportDest : ["mamadou.diallo@demo.dmc", "aminata.kane@demo.dmc", "administrateur@demo.dmc"], personnalise: s.rapportDest.length > 0, heure: 19, journeeNormaleH: 9, ciblePct: 80 };
+    case "setParamsRapport": {
+      const l = String(p.destinataires || "").split(/[,;\s]+/).filter(Boolean);
+      const mauvais = l.find((x) => !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+      if (mauvais) throw new Error(`Adresse email invalide : ${mauvais}`);
+      s.rapportDest = l; sauver();
+      return { ok: true, destinataires: l };
     }
     case "chauffeurPlein": {
       const ch = chauffeurParEmail(p.acteurEmail);
@@ -946,7 +1132,10 @@ async function traiter(action: string, p: any): Promise<any> {
       const ch = chauffeurParEmail(p.acteurEmail);
       if (!ch) throw new Error("Chauffeur inconnu");
       const ctr = s.controles.filter((c) => c.plaque === ch.plaque && c.date === aujourdhui());
-      return { plaque: ch.plaque, dernierKm: s.vehicules[ch.plaque].compteurKm, departFait: ctr.some((c) => c.type === "depart"), retourFait: ctr.some((c) => c.type === "retour") };
+      const chg = s.chargements.filter((c) => c.type === "interne" && c.plaque === ch.plaque && c.date === aujourdhui());
+      return { plaque: ch.plaque, dernierKm: s.vehicules[ch.plaque].compteurKm, departFait: ctr.some((c) => c.type === "depart"), retourFait: ctr.some((c) => c.type === "retour"),
+        capaciteT: s.vehicules[ch.plaque].capaciteT, chargements: chg.length, tonnageJourT: arrondi(chg.reduce((a, c) => a + c.tonnageT, 0), 2),
+        nbLivraisonsJour: missionsDe(ch.id).filter((e) => e.dateLivraisonPrevue === aujourdhui()).length };
     }
     case "getTourneeOptimale": { const ch = chauffeurParEmail(p.acteurEmail); if (!ch) throw new Error("Chauffeur inconnu"); return tournee(ch); }
     case "getLienSuivi": {
@@ -1010,6 +1199,7 @@ async function traiter(action: string, p: any): Promise<any> {
       if (m) {
         const at = m.tLivre ?? m.tEchec ?? null;
         for (let i = 1; i <= m.nbPhotos; i++) rep.fichiers.push({ id: `F-${e.id}-${i}`, fileId: m.statut === "echec" ? `ECH-${e.id}-${i}` : `LIV-${e.id}-${i}`, type: m.statut === "echec" ? "echec_livraison" : "livraison_client", at, acteurNom: e.chauffeur ?? "", url: "" });
+        if (m.statut === "livre") rep.fichiers.push({ id: `F-${e.id}-bls`, fileId: `BLS-${e.id}`, type: "bl_signe", at, acteurNom: e.chauffeur ?? "", url: "" });
         if (m.signee) rep.fichiers.push({ id: `F-${e.id}-sig`, fileId: `SIG-${e.id}`, type: "signature", at, acteurNom: m.signataire, url: "" });
         if (m.reserves) rep.fichiers.push({ id: `F-${e.id}-res`, fileId: `RES-${e.id}-1`, type: "reserve_livraison", at, acteurNom: e.chauffeur ?? "", url: "" });
         if (m.blFileId) rep.fichiers.push({ id: `F-${e.id}-bl`, fileId: m.blFileId, type: "bl_pdf", at, acteurNom: "Système", url: "" });
@@ -1030,8 +1220,13 @@ async function traiter(action: string, p: any): Promise<any> {
           `Signataire : ${m?.signataire || "(non renseigne)"}`, m?.reserves ? `Reserve : ${m.reserves}` : "Aucune reserve", "", "Document de demonstration - donnees fictives.",
         ]) };
       }
-      const titre = id.startsWith("RES-") ? "Réserve du client" : id.startsWith("ECH-") ? "Justificatif (échec)" : id.startsWith("CTRL-") ? "Contrôle du véhicule" : "Marchandise livrée";
-      return { dataUrl: imagePhoto(titre, id.startsWith("RES-") ? "#9a3412" : "#1a3a5c") };
+      const TITRES: [string, string, string][] = [
+        ["RES-", "Réserve du client", "#9a3412"], ["ECH-", "Justificatif (échec)", "#1a3a5c"], ["CTRL-", "Contrôle du véhicule", "#1a3a5c"],
+        ["CPT-", "Tableau de bord — compteur", "#334155"], ["ETAT-", "État du camion", "#1a3a5c"], ["ACC-", "Photo de l'accident", "#7f1d1d"],
+        ["TKT-", "Ticket de pesée", "#4d7c0f"], ["BLS-", "BL signé par le client", "#0f766e"],
+      ];
+      const t = TITRES.find(([pre]) => id.startsWith(pre));
+      return { dataUrl: imagePhoto(t ? t[1] : "Marchandise déchargée", t ? t[2] : "#1a3a5c") };
     }
     case "regenererBonLivraison": return { ok: true, fileId: `BL-${p.expId}` };
     case "revoquerLienSuivi": if (!s.liensRevoques.includes(p.expId)) s.liensRevoques.push(p.expId); sauver(); return { ok: true, liensRevoques: 1 };
@@ -1051,15 +1246,16 @@ async function traiter(action: string, p: any): Promise<any> {
         if (p.intervalleKm !== undefined) v.intervalleKm = p.intervalleKm;
         if (p.dernierEntretienKm !== undefined) v.dernierEntretienKm = p.dernierEntretienKm;
         if (p.dernierEntretienDate !== undefined) v.dernierEntretienDate = p.dernierEntretienDate;
+        if (p.capaciteT !== undefined) v.capaciteT = Number(p.capaciteT) || null;
       }
       sauver();
       return { ok: true };
     }
     case "getControlesVehicules": return { controles: s.controles.filter((c) => dansPeriode(c.date, p.dateDebut, p.dateFin) && (!p.plaque || c.plaque === p.plaque)).sort((a, b) => b.at.localeCompare(a.at)) };
     case "getKpiChauffeurs": return kpiChauffeurs(p);
-    case "getEtatModuleChauffeur": return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })) };
+    case "getEtatModuleChauffeur": return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })) };
     case "initialiserModuleChauffeur": return {
-      declencheurs: ["surveillerChauffeurs", "rapportHebdo", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })),
+      declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })),
       maps: { ok: true, message: "Google Maps disponible (démonstration)." }, declencheursInstalles: [], erreurDeclencheurs: "", tracesUrl: "",
     };
 

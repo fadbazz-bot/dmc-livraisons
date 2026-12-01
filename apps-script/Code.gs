@@ -364,6 +364,17 @@ function handleRequest(e) {
       "getKpiChauffeurs":       () => getKpiChauffeurs(params),
       "initialiserModuleChauffeur": () => initialiserModuleChauffeur(params),
       "getEtatModuleChauffeur": () => getEtatModuleChauffeur(params),
+      "chauffeurChargement":    () => chauffeurChargement(params),
+      "flotteChargement":       () => flotteChargement(params),
+      "getChargements":         () => getChargements(params),
+      "supprimerChargement":    () => supprimerChargement(params),
+      "chauffeurAccident":      () => chauffeurAccident(params),
+      "getAccidents":           () => getAccidents(params),
+      "majAccident":            () => majAccident(params),
+      "getRapportQuotidien":    () => getRapportQuotidien(params),
+      "envoyerRapportQuotidien":() => envoyerRapportQuotidien(params),
+      "getParamsRapport":       () => getParamsRapport(params),
+      "setParamsRapport":       () => setParamsRapport(params),
       // Import NAV (validation livraison via export comptable)
       "importNavConfirmation":  () => importNavConfirmation(params),
       // Démo flotte interne — préchargement de données réalistes pour présentation
@@ -6228,7 +6239,7 @@ function getMissionsChauffeur(params) {
     journee: journeeVue_(jn),
     gps: pos ? { dernierPointAt: new Date(pos.ts).toISOString(), ageMin: Math.round((Date.now() - pos.ts) / 60000), precisionM: pos.acc, batterie: pos.batt } : null,
     missions: liste,
-    params: { rayonDefautM: CONFIG.GPS_RAYON_DEFAUT_M, photosMin: CONFIG.LIVRAISON_PHOTOS_MIN, photosMax: CONFIG.LIVRAISON_PHOTOS_MAX, silenceMin: CONFIG.GPS_SILENCE_ALERTE_MIN },
+    params: { rayonDefautM: CONFIG.GPS_RAYON_DEFAUT_M, photosMin: CONFIG.LIVRAISON_PHOTOS_MIN, photosMax: CONFIG.LIVRAISON_PHOTOS_MAX, silenceMin: CONFIG.GPS_SILENCE_ALERTE_MIN, blObligatoire: !!CONFIG.LIVRAISON_BL_OBLIGATOIRE },
   };
 }
 
@@ -6307,6 +6318,9 @@ function chauffeurJalon(params) {
       const photos = Array.isArray(params.photos) ? params.photos : [];
       if (photos.length < CONFIG.LIVRAISON_PHOTOS_MIN) throw new Error("Au moins " + CONFIG.LIVRAISON_PHOTOS_MIN + " photo de la marchandise livrée est obligatoire");
       if (photos.length > CONFIG.LIVRAISON_PHOTOS_MAX) throw new Error("Maximum " + CONFIG.LIVRAISON_PHOTOS_MAX + " photos");
+      const bl = Array.isArray(params.photosBl) ? params.photosBl : [];
+      if (CONFIG.LIVRAISON_BL_OBLIGATOIRE && bl.length < 1) throw new Error("Photographiez le bon de livraison signé par le client");
+      if (bl.length > 3) throw new Error("Maximum 3 photos du bon de livraison");
     }
     if (act === "echec") {
       if (String(params.motif || "").trim().length < 5) throw new Error("Indiquez la raison pour laquelle la livraison n'a pas pu être faite");
@@ -6314,10 +6328,11 @@ function chauffeurJalon(params) {
     }
 
     // Photos / signature sur Drive (hors verrou : la création du dossier prend elle-même un verrou)
-    let nbPhotos = 0, sigId = "";
+    let nbPhotos = 0, sigId = "", nbBl = 0;
     if (act === "livre" || act === "echec") {
       (params.photos || []).forEach(function(d) { savePhotoToDrive_(e, d, act === "livre" ? "livraison_client" : "echec_livraison", u.EMAIL, u.NOM); nbPhotos++; });
     }
+    if (act === "livre") (params.photosBl || []).forEach(function(d) { savePhotoToDrive_(e, d, "bl_signe", u.EMAIL, u.NOM); nbBl++; });
     if (act === "livre" && params.signature) {
       const r = savePhotoToDrive_(e, params.signature, "signature", u.EMAIL, u.NOM);
       sigId = r.id;
@@ -6356,7 +6371,7 @@ function chauffeurJalon(params) {
         set(COL_MIS.SIGNATURE_ID, sigId);
         set(COL_MIS.NB_PHOTOS, nbPhotos);
         set(COL_MIS.COMMENTAIRE, [horsZone ? "Hors zone : " + String(params.horsZoneMotif || "") : "", String(params.commentaire || "")].filter(Boolean).join(" — ").substring(0, 300));
-        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", reserveTxt ? "RESERVE" : ""].filter(Boolean).join(","));
+        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", nbBl ? "" : "SANS_BL", reserveTxt ? "RESERVE" : ""].filter(Boolean).join(","));
         if (reserveTxt) set(COL_MIS.RESERVES, reserveTxt);
       } else if (act === "echec") {
         set(COL_MIS.STATUT, "echec");
@@ -6374,7 +6389,7 @@ function chauffeurJalon(params) {
       lieu + (dist !== null ? " — à " + dist + " m du client" : "") + (horsZone ? " — HORS ZONE : " + String(params.horsZoneMotif || "") : "") +
       (pointAConfirmer ? " — adresse du client à confirmer" : "") +
       (act === "recupere" && Array.isArray(params.bonsScannes) && params.bonsScannes.indexOf(expId) !== -1 ? " — bon de livraison scanné (commande vérifiée)" : "") + (act === "echec" ? " — " + String(params.motif) : "") +
-      (act === "livre" ? " — " + nbPhotos + " photo(s)" + (sigId ? ", signée" + (params.signataire ? " par " + params.signataire : "") : ", sans signature") : ""));
+      (act === "livre" ? " — " + nbPhotos + " photo(s) de marchandise" + (nbBl ? ", " + nbBl + " photo(s) du BL signé" : "") + (sigId ? ", signée" + (params.signataire ? " par " + params.signataire : "") : ", sans signature") : ""));
     try {
       if (act === "recupere") updateSuiviLivraison({ expId: expId, etat: "recupere" });
       if (act === "livre") updateSuiviLivraison({ expId: expId, etat: "livre", dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
@@ -6521,7 +6536,7 @@ function getPreuveLivraison(params) {
   const cmds = getCmdsCache(), cm = cmds[e.CMD_ID] || {};
   const client = clientInterneParNom_(cm.NOM_CLIENT, sheetToObjects(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
   const phs = getSheet("PHOTOS_CHARGEMENT").getLastRow() > 1
-    ? sheetToObjects(getSheet("PHOTOS_CHARGEMENT"), COL_PHC).filter(function(r) { return r.EXP_ID === expId && !r.SUPPRIME && ["livraison_client", "signature", "echec_livraison", "reserve_livraison", "bl_pdf"].indexOf(r.TYPE) !== -1; }) : [];
+    ? sheetToObjects(getSheet("PHOTOS_CHARGEMENT"), COL_PHC).filter(function(r) { return r.EXP_ID === expId && !r.SUPPRIME && ["livraison_client", "bl_signe", "signature", "echec_livraison", "reserve_livraison", "bl_pdf"].indexOf(r.TYPE) !== -1; }) : [];
   return {
     ok: true, expId: expId, numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", client: cm.NOM_CLIENT || "", clientId: client ? client.ID : null,
     adresse: client ? String(client.LIEU_LIVRAISON || "") : "", point: pointClient_(client),
@@ -6599,12 +6614,12 @@ CONFIG.SUIVI_APRES_LIVRAISON_H = 4;    // le lien reste ouvert N heures après l
 CONFIG.SAUVEGARDES_GARDER    = 14;     // nombre de sauvegardes quotidiennes conservées
 CONFIG.FRONTEND_URL          = "https://fadbazz-bot.github.io/dmc-livraisons/";
 
-const COL_CTRL = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, DATE:5, TYPE:6, TS:7, KM:8, CARBURANT:9, ETAT:10, REMARQUE:11, FICHIERS:12, LAT:13, LON:14, CLIENT_ID:15 };
-const CTRL_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Date","Type","Ts","Km","Carburant","Etat","Remarque","Fichiers","Lat","Lon","ClientId"];
+const COL_CTRL = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, DATE:5, TYPE:6, TS:7, KM:8, CARBURANT:9, ETAT:10, REMARQUE:11, FICHIERS:12, LAT:13, LON:14, CLIENT_ID:15, PROPRETE:16, FICHIERS_COMPTEUR:17 };
+const CTRL_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Date","Type","Ts","Km","Carburant","Etat","Remarque","Fichiers","Lat","Lon","ClientId","Proprete","FichiersCompteur"];
 const COL_PLEIN = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, TS:5, LITRES:6, MONTANT:7, KM:8, REMARQUE:9, CLIENT_ID:10 };
 const PLEIN_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Ts","Litres","MontantFCFA","Km","Remarque","ClientId"];
-const COL_VEH = { PLAQUE:1, LIBELLE:2, INTERVALLE_KM:3, DERNIER_KM:4, DERNIER_DATE:5, NOTES:6 };
-const VEH_HEADERS = ["Plaque","Libelle","IntervalleEntretienKm","DernierEntretienKm","DernierEntretienDate","Notes"];
+const COL_VEH = { PLAQUE:1, LIBELLE:2, INTERVALLE_KM:3, DERNIER_KM:4, DERNIER_DATE:5, NOTES:6, CAPACITE_T:7 };
+const VEH_HEADERS = ["Plaque","Libelle","IntervalleEntretienKm","DernierEntretienKm","DernierEntretienDate","Notes","CapaciteT"];
 const COL_LIEN = { TOKEN:1, EXP_ID:2, CHAUFFEUR_ID:3, CREE_LE:4, EXPIRE_LE:5, REVOQUE:6, NOTE:7, COMMENTAIRE:8, AVIS_LE:9, VUES:10, DERNIERE_VUE:11 };
 const LIEN_HEADERS = ["Token","ExpId","ChauffeurId","CreeLe","ExpireLe","Revoque","Note","Commentaire","AvisLe","Vues","DerniereVue"];
 const ALERTE_HEADERS = ["Ts","Type","ChauffeurId","ExpId","Titre","Texte"];
@@ -6639,7 +6654,8 @@ function destinatairesFlotte_() {
 }
 
 const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
-  VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢" };
+  VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
+  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮" };
 
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {
@@ -6650,10 +6666,11 @@ function alerteFlotte_(cle, type, titre, texte, opts) {
   cache.put(k, "1", Math.min(opts.ttl || 21600, 21600));
   try { alerteSheet_().appendRow([now(), type, opts.chauffeurId || "", opts.expId || "", titre, texte]); } catch (e) { console.error("alerte log : " + e.message); }
   const emoji = ALERTE_EMOJI[type] || "🔔";
-  try { sendChatMessage({ text: emoji + " *" + titre + "*\n" + texte + "\n" + CONFIG.FRONTEND_URL + "#/flotte/carte" }); } catch (e) { console.error("alerte chat : " + e.message); }
+  const lien = CONFIG.FRONTEND_URL + (opts.page || "#/flotte/carte");
+  try { sendChatMessage({ text: emoji + " *" + titre + "*\n" + texte + "\n" + lien }); } catch (e) { console.error("alerte chat : " + e.message); }
   try {
-    const to = destinatairesFlotte_();
-    if (to.length) GmailApp.sendEmail(to.join(","), "[DMC Flotte] " + titre, texte + "\n\n" + CONFIG.FRONTEND_URL + "#/flotte/carte\n\n— DMC Livraisons", { name: "DMC Livraisons" });
+    const to = opts.dest || destinatairesFlotte_();
+    if (to.length) GmailApp.sendEmail(to.join(","), "[DMC Flotte] " + titre, texte + "\n\n" + lien + "\n\n— DMC Livraisons", { name: "DMC Livraisons" });
   } catch (e) { console.error("alerte mail : " + e.message); }
   return true;
 }
@@ -6745,7 +6762,7 @@ function photoLigneAjouter_(expId, type, file, folder, nom, email, acteurNom) {
   getSheet("PHOTOS_CHARGEMENT").appendRow([genId(), expId, type, file.getId(), file.getUrl(), folder.getId(), folder.getUrl(), nom, email || "", acteurNom || "", now(), ""]);
   _photosIndexCache = null;
 }
-function vehiculePhotoSave_(ch, ctrlId, dataUrl, n, u) {
+function vehiculePhotoSave_(ch, ctrlId, dataUrl, n, u, tag) {
   const s = String(dataUrl), comma = s.indexOf(",");
   if (comma < 0 || s.indexOf("data:image/") !== 0) throw new Error("Image invalide");
   const mime = s.substring(5, s.indexOf(";")) || "image/jpeg";
@@ -6753,7 +6770,7 @@ function vehiculePhotoSave_(ch, ctrlId, dataUrl, n, u) {
   if (bytes.length < 1000) throw new Error("Image vide ou corrompue");
   const racine = getPhotosRootFolder_();
   const dossier = sousDossier_(sousDossier_(sousDossier_(racine, "VEHICULES"), safeDriveName_(ch.PLAQUE || "SANS_PLAQUE", 20)), Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM"));
-  const nom = safeDriveName_(ch.PLAQUE, 20) + "_" + dakarJour_() + "_" + ctrlId + "_" + ("0" + n).slice(-2) + "." + (mime.indexOf("png") >= 0 ? "png" : "jpg");
+  const nom = safeDriveName_(ch.PLAQUE, 20) + "_" + dakarJour_() + "_" + ctrlId + "_" + (tag ? tag + "_" : "") + ("0" + n).slice(-2) + "." + (mime.indexOf("png") >= 0 ? "png" : "jpg");
   const f = dossier.createFile(Utilities.newBlob(bytes, mime, nom));
   photoLigneAjouter_("VEH:" + ctrlId, "controle_vehicule", f, dossier, nom, u.EMAIL, u.NOM);
   return f.getId();
@@ -6765,7 +6782,10 @@ function odometreDernier_(plaque) {
   return max;
 }
 
-/** Contrôle du véhicule au départ ou au retour (kilométrage, carburant, état, photos). */
+/**
+ * Contrôle du véhicule au départ ou au retour : compteur (photo obligatoire), état et propreté (photos), carburant.
+ * Sert de preuve pour le suivi du kilométrage, de la propreté et des heures supplémentaires.
+ */
 function chauffeurControleVehicule(params) {
   const c = chauffeurDe_(params), u = c.u, ch = c.ch;
   const type = params.type === "retour" ? "retour" : "depart";
@@ -6775,21 +6795,51 @@ function chauffeurControleVehicule(params) {
   const etat = ["ok", "dommage", "probleme"].indexOf(params.etat) !== -1 ? params.etat : "ok";
   const remarque = String(params.remarque || "").trim().substring(0, 400);
   if (etat !== "ok" && remarque.length < 5) throw new Error("Décrivez le dommage ou le problème");
+  const compteur = Array.isArray(params.photosCompteur) ? params.photosCompteur : [];
   const photos = Array.isArray(params.photos) ? params.photos : [];
-  if (photos.length < 1) throw new Error("Au moins une photo du véhicule est obligatoire");
+  const nouveau = params.photosCompteur !== undefined;   // anciennes versions de l'appli : une seule série de photos
+  let propre = String(params.proprete || "");
+  if (nouveau) {
+    if (compteur.length < 1) throw new Error("Photographiez le tableau de bord (compteur kilométrique)");
+    if (compteur.length > 3) throw new Error("Maximum 3 photos du tableau de bord");
+    if (photos.length < CONFIG.CONTROLE_PHOTOS_ETAT_MIN) throw new Error("Prenez au moins " + CONFIG.CONTROLE_PHOTOS_ETAT_MIN + " photos du camion (avant, arrière, côtés)");
+    if (PROPRETES.indexOf(propre) === -1) throw new Error("Indiquez la propreté du camion");
+  } else {
+    if (photos.length < 1) throw new Error("Au moins une photo du véhicule est obligatoire");
+    propre = "";
+  }
   if (photos.length > 8) throw new Error("Maximum 8 photos");
   const sh = ctrlSheet_();
   const clientId = String(params.clientId || "");
   if (clientId && rows_(sh, COL_CTRL).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
   const dernier = odometreDernier_(ch.PLAQUE);
-  const id = genId(), ids = [];
-  photos.forEach(function(d, i) { ids.push(vehiculePhotoSave_(ch, id, d, i + 1, u)); });
+  const id = genId(), ids = [], idsCompteur = [];
+  compteur.forEach(function(d, i) { idsCompteur.push(vehiculePhotoSave_(ch, id, d, i + 1, u, "compteur")); });
+  photos.forEach(function(d, i) { ids.push(vehiculePhotoSave_(ch, id, d, i + 1, u, "etat")); });
   const pos = params.position || {};
   sh.appendRow([id, ch.ID, ch.NOM, ch.PLAQUE, dakarJour_(), type, now(), km, carb, etat, remarque, ids.join(","),
-    isFinite(+pos.lat) ? +pos.lat : "", isFinite(+pos.lon) ? +pos.lon : "", clientId]);
+    isFinite(+pos.lat) ? +pos.lat : "", isFinite(+pos.lon) ? +pos.lon : "", clientId, propre, idsCompteur.join(",")]);
   if (etat !== "ok") alerteFlotte_("veh_" + id, "VEHICULE", (etat === "dommage" ? "Dommage" : "Problème") + " signalé — " + ch.PLAQUE, ch.NOM + " (" + ch.PLAQUE + ", contrôle " + type + ") : " + remarque, { chauffeurId: ch.ID, ttl: 21600 });
+  if (propre === "sale") alerteFlotte_("sale_" + id, "PROPRETE", "Camion sale — " + ch.PLAQUE, ch.NOM + " a déclaré le camion sale lors du contrôle " + (type === "depart" ? "de départ" : "de retour") + ".", { chauffeurId: ch.ID, ttl: 21600 });
   if (dernier > 0 && km < dernier - 5) alerteFlotte_("km_" + id, "KM_INCOHERENT", "Kilométrage incohérent — " + ch.PLAQUE, ch.NOM + " a saisi " + km + " km alors que le dernier relevé de " + ch.PLAQUE + " est " + dernier + " km.", { chauffeurId: ch.ID, ttl: 21600 });
+  if (type === "retour") { try { kmEcartVerifier_(ch, km, id); } catch (e) { console.error("écart km : " + e.message); } }
   return { ok: true, id: id };
+}
+
+/** Compare les kilomètres du compteur (retour − départ) aux kilomètres GPS de la journée : un gros écart = usage à vérifier. */
+function kmEcartVerifier_(ch, kmRetour, ctrlId) {
+  const auj = dakarJour_();
+  const dep = rows_(ctrlSheet_(), COL_CTRL).filter(function(x) { return x.CHAUFFEUR_ID === ch.ID && toIsoDate_(x.DATE) === auj && x.TYPE === "depart"; }).shift();
+  if (!dep) return;
+  const odo = kmRetour - Number(dep.KM);
+  const j = chauffeurJourneeDuJour_(ch.ID).ligne;
+  let gps = null;
+  if (j && j.DEBUT) { try { gps = gpsStats_(gpsPoints_(String(chauffeursCodes_().find(function(c) { return c.ID === ch.ID; }).CODE_GPS).toUpperCase(), new Date(j.DEBUT).getTime(), Date.now())).distKm; } catch (e) {} }
+  if (gps === null || !(gps > 0)) return;
+  const ecart = Math.abs(odo - gps);
+  if (ecart > Math.max(CONFIG.KM_ECART_MIN_KM, gps * CONFIG.KM_ECART_PCT / 100)) {
+    alerteFlotte_("kmg_" + ctrlId, "KM_ECART", "Écart de kilométrage — " + ch.PLAQUE, ch.NOM + " : compteur " + odo + " km (retour − départ) contre " + Math.round(gps) + " km selon le GPS. À vérifier (usage hors tournée ? compteur mal relevé ?).", { chauffeurId: ch.ID, ttl: 21600 });
+  }
 }
 
 function chauffeurPlein(params) {
@@ -6808,8 +6858,12 @@ function chauffeurPlein(params) {
 function getEtatVehiculeChauffeur(params) {
   const c = chauffeurDe_(params), ch = c.ch, auj = dakarJour_();
   const cs = rows_(ctrlSheet_(), COL_CTRL).filter(function(x) { return x.CHAUFFEUR_ID === ch.ID && toIsoDate_(x.DATE) === auj; });
+  const veh = rows_(vehSheet_(), COL_VEH).find(function(v) { return String(v.PLAQUE).toUpperCase() === String(ch.PLAQUE).toUpperCase(); }) || {};
+  const chg = rows_(chargementSheet_(), COL_CHG).filter(function(x) { return x.CHAUFFEUR_ID === ch.ID && toIsoDate_(x.DATE) === auj; });
   return { ok: true, plaque: ch.PLAQUE, dernierKm: odometreDernier_(ch.PLAQUE),
-    departFait: cs.some(function(x) { return x.TYPE === "depart"; }), retourFait: cs.some(function(x) { return x.TYPE === "retour"; }) };
+    departFait: cs.some(function(x) { return x.TYPE === "depart"; }), retourFait: cs.some(function(x) { return x.TYPE === "retour"; }),
+    capaciteT: Number(veh.CAPACITE_T) || null, chargements: chg.length, tonnageJourT: Math.round(chg.reduce(function(a, x) { return a + Number(x.TONNAGE_T || 0); }, 0) * 100) / 100,
+    nbLivraisonsJour: nbLivraisonsJour_(ch.ID, auj) };
 }
 
 function getVehiculesFlotte(params) {
@@ -6842,7 +6896,7 @@ function vehiculesRapport_(params) {
       entretien.restantKm = rest; entretien.statut = rest < 0 ? "depasse" : rest <= CONFIG.ENTRETIEN_ALERTE_KM ? "bientot" : "ok";
     }
     const cp = ctrls.filter(function(x) { return String(x.PLAQUE).toUpperCase() === p && dans(x.DATE); });
-    return { plaque: p, libelle: v.LIBELLE || "", chauffeurs: ids.map(function(c) { return c.NOM; }), kmGps: kmGps, kmCompteur: kmCompteur, dernierKm: dernierKm || null,
+    return { plaque: p, libelle: v.LIBELLE || "", capaciteT: Number(v.CAPACITE_T) || null, chauffeurs: ids.map(function(c) { return c.NOM; }), kmGps: kmGps, kmCompteur: kmCompteur, dernierKm: dernierKm || null,
       litres: Math.round(litres * 10) / 10, montant: Math.round(montant), pleins: pp.length,
       consoL100: base && litres > 0 ? Math.round(litres / base * 1000) / 10 : null, coutKm: base && montant > 0 ? Math.round(montant / base) : null,
       entretien: entretien, controles: { departs: cp.filter(function(x) { return x.TYPE === "depart"; }).length, retours: cp.filter(function(x) { return x.TYPE === "retour"; }).length, anomalies: cp.filter(function(x) { return x.ETAT !== "ok"; }).length } };
@@ -6862,8 +6916,9 @@ function updateVehiculeFlotte(params) {
     if (params.intervalleKm !== undefined) sh.getRange(ex._row, COL_VEH.INTERVALLE_KM).setValue(Number(params.intervalleKm) || "");
     if (params.dernierEntretienKm !== undefined) sh.getRange(ex._row, COL_VEH.DERNIER_KM).setValue(Number(params.dernierEntretienKm) || "");
     if (params.dernierEntretienDate !== undefined) { const c = sh.getRange(ex._row, COL_VEH.DERNIER_DATE); c.setNumberFormat("@"); c.setValue(String(params.dernierEntretienDate)); }
+    if (params.capaciteT !== undefined) sh.getRange(ex._row, COL_VEH.CAPACITE_T).setValue(Number(params.capaciteT) || "");
   } else {
-    sh.appendRow([p, String(val(params.libelle, "")), Number(params.intervalleKm) || "", Number(params.dernierEntretienKm) || "", String(val(params.dernierEntretienDate, "")), ""]);
+    sh.appendRow([p, String(val(params.libelle, "")), Number(params.intervalleKm) || "", Number(params.dernierEntretienKm) || "", String(val(params.dernierEntretienDate, "")), "", Number(params.capaciteT) || ""]);
   }
   return { ok: true };
 }
@@ -6884,7 +6939,8 @@ function getControlesVehicules(params) {
   const l = rows_(ctrlSheet_(), COL_CTRL).filter(function(c) { const d = toIsoDate_(c.DATE); return d >= debut && d <= fin && (!params.plaque || String(c.PLAQUE).toUpperCase() === String(params.plaque).toUpperCase()); })
     .sort(function(a, b) { return new Date(b.TS).getTime() - new Date(a.TS).getTime(); }).slice(0, 200);
   return { ok: true, controles: l.map(function(c) { return { id: c.ID, chauffeur: c.CHAUFFEUR_NOM, plaque: c.PLAQUE, date: toIsoDate_(c.DATE), type: c.TYPE, at: iso_(c.TS), km: Number(c.KM), carburant: c.CARBURANT, etat: c.ETAT, remarque: c.REMARQUE,
-    fichiers: String(c.FICHIERS || "").split(",").filter(Boolean), lat: c.LAT === "" ? null : Number(c.LAT), lon: c.LON === "" ? null : Number(c.LON) }; }) };
+    fichiers: String(c.FICHIERS || "").split(",").filter(Boolean), fichiersCompteur: String(c.FICHIERS_COMPTEUR || "").split(",").filter(Boolean), proprete: c.PROPRETE || "",
+    lat: c.LAT === "" ? null : Number(c.LAT), lon: c.LON === "" ? null : Number(c.LON) }; }) };
 }
 
 // ── Tournée : ordre conseillé des livraisons ───────────────────────────────────
@@ -7174,6 +7230,7 @@ function installerDeclencheurs_() {
   const voulus = [
     { f: "surveillerChauffeurs", c: function(b) { return b.timeBased().everyMinutes(5); } },
     { f: "rapportHebdo", c: function(b) { return b.timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7); } },
+    { f: "rapportQuotidien", c: function(b) { return b.timeBased().everyDays(1).atHour(CONFIG.RAPPORT_HEURE); } },
     { f: "sauvegardeQuotidienne", c: function(b) { return b.timeBased().everyDays(1).atHour(2); } },
     { f: "gpsNettoyer", c: function(b) { return b.timeBased().everyDays(1).atHour(3); } },
   ];
@@ -7185,14 +7242,14 @@ function installerDeclencheurs_() {
 
 function etatModuleChauffeur_() {
   const t = ScriptApp.getProjectTriggers().map(function(x) { return x.getHandlerFunction(); });
-  return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "sauvegardeQuotidienne", "gpsNettoyer"].map(function(f) { return { nom: f, actif: t.indexOf(f) !== -1 }; }) };
+  return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "sauvegardeQuotidienne", "gpsNettoyer"].map(function(f) { return { nom: f, actif: t.indexOf(f) !== -1 }; }) };
 }
 
 /** Bouton « Initialiser » (admin) : crée les feuilles, installe les déclencheurs, teste Google Maps. */
 function initialiserModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
-  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_();
+  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_();
   gpsCle_(); gpsClasseur_(); chauffeursCodes_();
   let maps = { ok: false, message: "" };
   try {
@@ -7207,6 +7264,368 @@ function getEtatModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
   return Object.assign({ ok: true }, etatModuleChauffeur_());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MODULE CHAUFFEUR III — tonnage et remplissage, accidents, heures supplémentaires, rapport quotidien
+// ═══════════════════════════════════════════════════════════════════════════════
+
+CONFIG.CONTROLE_PHOTOS_ETAT_MIN  = 2;      // photos du camion (avant, arrière, côtés) à chaque contrôle, en plus du tableau de bord
+CONFIG.LIVRAISON_BL_OBLIGATOIRE  = true;   // photo du bon de livraison signé par le client à chaque livraison
+CONFIG.JOURNEE_NORMALE_H         = 9;      // heures de présence d'une journée normale (pause comprise) ; au-delà = heures supplémentaires
+CONFIG.KM_ECART_MIN_KM           = 15;     // écart compteur / GPS toléré (en km)…
+CONFIG.KM_ECART_PCT              = 25;     // …ou en % des km GPS, le plus grand des deux
+CONFIG.REMPLISSAGE_CIBLE_PCT     = 80;     // en dessous : camion jugé sous-rempli (full truck load non atteint)
+CONFIG.REMPLISSAGE_SURCHARGE_PCT = 100;    // au-dessus : surcharge (alerte)
+CONFIG.ACCIDENT_PHOTOS_MIN       = 1;
+CONFIG.RAPPORT_HEURE             = 19;     // heure d'envoi du rapport quotidien
+
+const PROPRETES = ["propre", "correcte", "sale"];
+const COL_CHG = { ID:1, DATE:2, TS:3, TYPE:4, CHAUFFEUR_ID:5, CHAUFFEUR_NOM:6, PLAQUE:7, TRANSPORTEUR:8, CAPACITE_T:9, TONNAGE_T:10, TAUX_PCT:11,
+                  NB_LIVRAISONS:12, REMARQUE:13, FICHIER:14, PAR:15, LAT:16, LON:17, CLIENT_ID:18 };
+const CHG_HEADERS = ["ID","Date","Ts","Type","ChauffeurId","Chauffeur","Plaque","Transporteur","CapaciteT","TonnageT","TauxPct","NbLivraisons","Remarque","Fichier","Par","Lat","Lon","ClientId"];
+const COL_ACC = { ID:1, TS:2, DATE:3, CHAUFFEUR_ID:4, CHAUFFEUR_NOM:5, PLAQUE:6, GRAVITE:7, DESCRIPTION:8, BLESSES:9, TIERS:10, TIERS_INFO:11, POLICE:12, ROULANT:13,
+                  LAT:14, LON:15, PRECISION_M:16, SOURCE_POS:17, ADRESSE:18, FICHIERS:19, EXP_EN_COURS:20, STATUT:21, SUITE:22, CLIENT_ID:23 };
+const ACC_HEADERS = ["ID","Ts","Date","ChauffeurId","Chauffeur","Plaque","Gravite","Description","Blesses","Tiers","TiersInfo","Police","Roulant","Lat","Lon","PrecisionM","SourcePosition","Adresse","Fichiers","LivraisonsEnCours","Statut","Suite","ClientId"];
+const ACC_GRAVITES = { leger: "Léger (sans dégât important)", materiel: "Dégâts matériels", corporel: "Avec blessé(s)" };
+function chargementSheet_() { return chauffeurFeuille_("CHARGEMENTS_TOURNEE", CHG_HEADERS, [2]); }
+function accidentSheet_()   { return chauffeurFeuille_("ACCIDENTS", ACC_HEADERS, [3]); }
+
+function nbLivraisonsJour_(chauffeurId, date) {
+  return sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) {
+    return e.MODE_LIVRAISON === "interne" && e.CHAUFFEUR_FLOTTE_ID === chauffeurId && !e.ARCHIVED_AT && toIsoDate_(e.DATE_LIVRAISON_PREVUE) === date;
+  }).length;
+}
+function capaciteVehicule_(plaque) {
+  const v = rows_(vehSheet_(), COL_VEH).find(function(x) { return String(x.PLAQUE).toUpperCase() === String(plaque).toUpperCase(); });
+  return v ? Number(v.CAPACITE_T) || 0 : 0;
+}
+function heureDakar_(v) { return v ? Utilities.formatDate(new Date(v), "Africa/Dakar", "HH:mm") : ""; }
+function positionValide_(p) {
+  p = p || {};
+  const la = Number(p.lat), lo = Number(p.lon);
+  return isFinite(la) && isFinite(lo) && p.lat !== "" && p.lon !== "" && Math.abs(la) <= 90 && Math.abs(lo) <= 180 ? { lat: la, lon: lo, acc: isFinite(+p.accuracy) ? +p.accuracy : null } : null;
+}
+
+/** Enregistre une photo dans Drive (<racine>/<famille>/<plaque>/<aaaa-mm>) et la référence dans PHOTOS_CHARGEMENT sous « cle ». */
+function photoFlotteSave_(famille, sous, cle, type, dataUrl, prefixeNom, u) {
+  const s = String(dataUrl), comma = s.indexOf(",");
+  if (comma < 0 || s.indexOf("data:image/") !== 0) throw new Error("Image invalide");
+  const mime = s.substring(5, s.indexOf(";")) || "image/jpeg";
+  const bytes = Utilities.base64Decode(s.substring(comma + 1));
+  if (bytes.length < 1000) throw new Error("Image vide ou corrompue");
+  const dossier = sousDossier_(sousDossier_(sousDossier_(getPhotosRootFolder_(), famille), safeDriveName_(sous || "SANS_PLAQUE", 20)), Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM"));
+  const nom = safeDriveName_(prefixeNom, 30) + "_" + dakarJour_() + "_" + Utilities.formatDate(new Date(), "Africa/Dakar", "HHmmss") + "_" + Math.floor(Math.random() * 900 + 100) + "." + (mime.indexOf("png") >= 0 ? "png" : "jpg");
+  const f = dossier.createFile(Utilities.newBlob(bytes, mime, nom));
+  photoLigneAjouter_(cle, type, f, dossier, nom, u.EMAIL, u.NOM);
+  return f.getId();
+}
+
+// ── Tonnage et taux de remplissage (camions DMC et sous-traitants) ─────────────
+
+function chargementEnregistrer_(d, u) {
+  const id = genId();
+  const taux = d.capaciteT > 0 ? Math.round(d.tonnage / d.capaciteT * 1000) / 10 : "";
+  const fichier = d.photoTicket ? photoFlotteSave_("CHARGEMENTS", d.plaque, "CHG:" + id, "chargement", d.photoTicket, "pesee_" + d.plaque, u) : "";
+  const pos = positionValide_(d.position);
+  chargementSheet_().appendRow([id, d.date, now(), d.type, d.chauffeurId || "", d.chauffeurNom || "", String(d.plaque).toUpperCase(), d.transporteur || "", d.capaciteT || "", d.tonnage, taux,
+    d.nbLivraisons === undefined || d.nbLivraisons === null ? "" : d.nbLivraisons, String(d.remarque || "").substring(0, 300), fichier, u.NOM || u.EMAIL, pos ? pos.lat : "", pos ? pos.lon : "", d.clientId || ""]);
+  if (taux !== "" && taux > CONFIG.REMPLISSAGE_SURCHARGE_PCT) {
+    alerteFlotte_("sur_" + id, "SURCHARGE", "Camion en surcharge — " + d.plaque,
+      (d.chauffeurNom || d.transporteur || d.plaque) + " : " + d.tonnage + " t chargées pour une capacité de " + d.capaciteT + " t (" + taux + " %). Risque de sécurité et de contravention.", { chauffeurId: d.chauffeurId, ttl: 21600, page: "#/flotte/chargements" });
+  }
+  return { ok: true, id: id, tauxPct: taux === "" ? null : taux };
+}
+
+/** Le chauffeur déclare le tonnage chargé dans son camion avant de partir en tournée. */
+function chauffeurChargement(params) {
+  const c = chauffeurDe_(params), ch = c.ch;
+  const t = Number(String(params.tonnage).replace(",", "."));
+  if (!isFinite(t) || t <= 0 || t > 100) throw new Error("Indiquez le tonnage chargé, en tonnes (ex. 8,5)");
+  const clientId = String(params.clientId || "");
+  if (clientId && rows_(chargementSheet_(), COL_CHG).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
+  const auj = dakarJour_();
+  return chargementEnregistrer_({ type: "interne", date: auj, chauffeurId: ch.ID, chauffeurNom: ch.NOM, plaque: ch.PLAQUE, transporteur: "DMC", capaciteT: capaciteVehicule_(ch.PLAQUE),
+    tonnage: Math.round(t * 100) / 100, nbLivraisons: nbLivraisonsJour_(ch.ID, auj), remarque: params.remarque, photoTicket: params.photoTicket, position: params.position, clientId: clientId }, c.u);
+}
+
+/** Le responsable des chauffeurs saisit un chargement (surtout les camions sous-traitants, qui n'ont pas l'application). */
+function flotteChargement(params) {
+  const u = flotteAutorise_(params.acteurEmail);
+  const t = Number(String(params.tonnage).replace(",", "."));
+  if (!isFinite(t) || t <= 0 || t > 100) throw new Error("Indiquez le tonnage chargé, en tonnes");
+  const date = params.date ? toIsoDate_(params.date) : dakarJour_();
+  if (params.type === "sous_traitant") {
+    const plaque = String(params.plaque || "").trim().toUpperCase();
+    if (!plaque) throw new Error("Indiquez la plaque du camion");
+    const transporteur = String(params.transporteur || "").trim();
+    if (!transporteur) throw new Error("Indiquez le transporteur (société sous-traitante)");
+    const cap = Number(String(params.capaciteT).replace(",", "."));
+    if (!isFinite(cap) || cap <= 0 || cap > 100) throw new Error("Indiquez la capacité du camion (charge utile, en tonnes)");
+    return chargementEnregistrer_({ type: "sous_traitant", date: date, chauffeurNom: String(params.chauffeurNom || "").trim().substring(0, 80), plaque: plaque, transporteur: transporteur, capaciteT: cap,
+      tonnage: Math.round(t * 100) / 100, nbLivraisons: params.nbLivraisons === "" || params.nbLivraisons === undefined ? "" : Number(params.nbLivraisons) || 0, remarque: params.remarque, photoTicket: params.photoTicket }, u);
+  }
+  const ch = chauffeursCodes_().find(function(x) { return x.ID === String(params.chauffeurId); });
+  if (!ch) throw new Error("Chauffeur introuvable");
+  return chargementEnregistrer_({ type: "interne", date: date, chauffeurId: ch.ID, chauffeurNom: ch.NOM, plaque: ch.PLAQUE, transporteur: "DMC", capaciteT: capaciteVehicule_(ch.PLAQUE),
+    tonnage: Math.round(t * 100) / 100, nbLivraisons: nbLivraisonsJour_(ch.ID, date), remarque: params.remarque, photoTicket: params.photoTicket }, u);
+}
+
+function chargementVue_(r) {
+  return { id: r.ID, date: toIsoDate_(r.DATE), at: iso_(r.TS), type: r.TYPE, chauffeur: r.CHAUFFEUR_NOM, plaque: r.PLAQUE, transporteur: r.TRANSPORTEUR,
+    capaciteT: r.CAPACITE_T === "" ? null : Number(r.CAPACITE_T), tonnageT: Number(r.TONNAGE_T), tauxPct: r.TAUX_PCT === "" ? null : Number(r.TAUX_PCT),
+    nbLivraisons: r.NB_LIVRAISONS === "" ? null : Number(r.NB_LIVRAISONS), remarque: r.REMARQUE || "", fichier: r.FICHIER || "", par: r.PAR || "" };
+}
+function chargementsResume_(liste) {
+  const agr = function(l) {
+    const avecCap = l.filter(function(x) { return x.capaciteT > 0; });
+    const t = l.reduce(function(a, x) { return a + x.tonnageT; }, 0), cap = avecCap.reduce(function(a, x) { return a + x.capaciteT; }, 0), tAvec = avecCap.reduce(function(a, x) { return a + x.tonnageT; }, 0);
+    return { nb: l.length, tonnageT: Math.round(t * 10) / 10, tauxPct: cap > 0 ? Math.round(tAvec / cap * 1000) / 10 : null,
+      sousRemplis: avecCap.filter(function(x) { return x.tauxPct < CONFIG.REMPLISSAGE_CIBLE_PCT; }).length, surcharges: avecCap.filter(function(x) { return x.tauxPct > CONFIG.REMPLISSAGE_SURCHARGE_PCT; }).length };
+  };
+  return { total: agr(liste), interne: agr(liste.filter(function(x) { return x.type === "interne"; })), sousTraitant: agr(liste.filter(function(x) { return x.type === "sous_traitant"; })),
+    ciblePct: CONFIG.REMPLISSAGE_CIBLE_PCT };
+}
+function getChargements(params) {
+  flotteAutorise_(params.acteurEmail);
+  const fin = params.dateFin || dakarJour_(), debut = params.dateDebut || dakarJour_(Date.now() - 29 * 86400000);
+  const tous = rows_(chargementSheet_(), COL_CHG).map(chargementVue_);
+  const liste = tous.filter(function(x) { return x.date >= debut && x.date <= fin; }).sort(function(a, b) { return String(b.at).localeCompare(String(a.at)); }).slice(0, 400);
+  const sug = {};
+  tous.filter(function(x) { return x.type === "sous_traitant"; }).forEach(function(x) { sug[x.plaque] = { plaque: x.plaque, transporteur: x.transporteur, capaciteT: x.capaciteT, chauffeur: x.chauffeur }; });
+  return { ok: true, dateDebut: debut, dateFin: fin, chargements: liste, resume: chargementsResume_(liste), sousTraitants: Object.keys(sug).map(function(k) { return sug[k]; }) };
+}
+function supprimerChargement(params) {
+  const u = flotteAutorise_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
+  const sh = chargementSheet_(), r = rows_(sh, COL_CHG).find(function(x) { return x.ID === String(params.id); });
+  if (!r) throw new Error("Chargement introuvable");
+  sh.deleteRow(r._row);
+  return { ok: true };
+}
+
+// ── Accidents ──────────────────────────────────────────────────────────────────
+
+/** Le chauffeur déclare un accident : photos + position GPS. Le responsable est prévenu tout de suite (Chat + email). */
+function chauffeurAccident(params) {
+  const c = chauffeurDe_(params), ch = c.ch, u = c.u;
+  const gravite = ACC_GRAVITES[params.gravite] ? params.gravite : "materiel";
+  const desc = String(params.description || "").trim().substring(0, 600);
+  if (desc.length < 5) throw new Error("Décrivez ce qui s'est passé");
+  const photos = Array.isArray(params.photos) ? params.photos : [];
+  if (photos.length < CONFIG.ACCIDENT_PHOTOS_MIN) throw new Error("Prenez au moins " + CONFIG.ACCIDENT_PHOTOS_MIN + " photo (dégâts, lieu, véhicules concernés)");
+  if (photos.length > 10) throw new Error("Maximum 10 photos");
+  const sh = accidentSheet_(), clientId = String(params.clientId || "");
+  if (clientId && rows_(sh, COL_ACC).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
+  // Heure réelle (l'appareil peut avoir été hors ligne)
+  let ts = Date.now();
+  if (params.clientTs) { const t = gpsParseTs_(params.clientTs); if (t <= Date.now() + 120000 && t > Date.now() - 72 * 3600000) ts = t; }
+  // Position : celle de l'appareil au moment du clic ; à défaut, la dernière position reçue par le suivi GPS
+  let pos = positionValide_(params.position), source = pos ? "appareil" : "";
+  if (!pos) {
+    try { const g = gpsDernierePosition_(String(chauffeursCodes_().find(function(x) { return x.ID === ch.ID; }).CODE_GPS).toUpperCase()); if (g && Date.now() - g.ts < 6 * 3600000) { pos = { lat: g.lat, lon: g.lon, acc: null }; source = "suivi GPS (" + Math.round((Date.now() - g.ts) / 60000) + " min avant)"; } } catch (e) {}
+  }
+  let adresse = "";
+  if (pos) { try { const r = Maps.newGeocoder().setLanguage("fr").reverseGeocode(pos.lat, pos.lon); if (r.results && r.results[0]) adresse = r.results[0].formatted_address; } catch (e) {} }
+  const id = genId();
+  const ids = photos.map(function(d, i) { return photoFlotteSave_("ACCIDENTS", ch.PLAQUE, "ACC:" + id, "accident", d, "accident_" + ch.PLAQUE + "_" + (i + 1), u); });
+  const mis = rows_(misSheet_(), COL_MIS).filter(function(m) { return m.CHAUFFEUR_ID === ch.ID && (m.STATUT === "recupere" || m.STATUT === "arrive"); });
+  const cmds = getCmdsCache(), exps = {}; sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).forEach(function(e) { exps[e.ID] = e; });
+  const encours = mis.map(function(m) { return (cmds[(exps[m.EXP_ID] || {}).CMD_ID] || {}).NOM_CLIENT || m.EXP_ID; });
+  const blesses = params.blesses === true || String(params.blesses) === "true" || gravite === "corporel";
+  const tiers = params.tiers === true || String(params.tiers) === "true";
+  const roulant = !(params.roulant === false || String(params.roulant) === "false");
+  sh.appendRow([id, new Date(ts).toISOString(), Utilities.formatDate(new Date(ts), "Africa/Dakar", "yyyy-MM-dd"), ch.ID, ch.NOM, ch.PLAQUE, gravite, desc, blesses, tiers,
+    String(params.tiersInfo || "").trim().substring(0, 300), params.police === true || String(params.police) === "true", roulant,
+    pos ? pos.lat : "", pos ? pos.lon : "", pos && pos.acc !== null ? Math.round(pos.acc) : "", source, adresse, ids.join(","), encours.join(" | "), "ouvert", "", clientId]);
+  const lien = pos ? "https://www.google.com/maps?q=" + pos.lat + "," + pos.lon : "";
+  alerteFlotte_("acc_" + id, "ACCIDENT", "ACCIDENT — " + ch.PLAQUE + " (" + ch.NOM + ")",
+    ACC_GRAVITES[gravite] + (blesses ? " — BLESSÉ(S)" : "") + (roulant ? "" : " — VÉHICULE IMMOBILISÉ") + "\n" + desc +
+    (tiers ? "\nTiers impliqué : " + (String(params.tiersInfo || "").trim() || "à préciser") : "") +
+    "\nLieu : " + (adresse || (pos ? pos.lat.toFixed(5) + ", " + pos.lon.toFixed(5) : "position inconnue")) + (lien ? "\n" + lien : "") +
+    (encours.length ? "\nLivraisons en cours à réaffecter : " + encours.join(", ") : "") + "\n" + ids.length + " photo(s) dans l'application.",
+    { chauffeurId: ch.ID, ttl: 21600, page: "#/flotte/accidents", dest: destinatairesRapport_() });
+  return { ok: true, id: id };
+}
+
+function accidentVue_(r) {
+  return { id: r.ID, at: iso_(r.TS), date: toIsoDate_(r.DATE), chauffeur: r.CHAUFFEUR_NOM, plaque: r.PLAQUE, gravite: r.GRAVITE, description: r.DESCRIPTION,
+    blesses: r.BLESSES === true || String(r.BLESSES).toUpperCase() === "TRUE", tiers: r.TIERS === true || String(r.TIERS).toUpperCase() === "TRUE", tiersInfo: r.TIERS_INFO || "",
+    police: r.POLICE === true || String(r.POLICE).toUpperCase() === "TRUE", roulant: !(r.ROULANT === false || String(r.ROULANT).toUpperCase() === "FALSE"),
+    lat: r.LAT === "" ? null : Number(r.LAT), lon: r.LON === "" ? null : Number(r.LON), precisionM: r.PRECISION_M === "" ? null : Number(r.PRECISION_M), sourcePosition: r.SOURCE_POS || "",
+    adresse: r.ADRESSE || "", fichiers: String(r.FICHIERS || "").split(",").filter(Boolean), livraisonsEnCours: r.EXP_EN_COURS || "", statut: r.STATUT || "ouvert", suite: r.SUITE || "" };
+}
+function getAccidents(params) {
+  flotteAutorise_(params.acteurEmail);
+  const fin = params.dateFin || dakarJour_(), debut = params.dateDebut || dakarJour_(Date.now() - 89 * 86400000);
+  const l = rows_(accidentSheet_(), COL_ACC).map(accidentVue_).filter(function(x) { return x.date >= debut && x.date <= fin; }).sort(function(a, b) { return String(b.at).localeCompare(String(a.at)); });
+  return { ok: true, dateDebut: debut, dateFin: fin, accidents: l, ouverts: l.filter(function(x) { return x.statut !== "clos"; }).length };
+}
+/** Suivi d'un accident par le responsable : statut (ouvert / en cours / clos) et note (assurance, constat, réparation…). */
+function majAccident(params) {
+  const u = flotteAutorise_(params.acteurEmail);
+  const sh = accidentSheet_(), r = rows_(sh, COL_ACC).find(function(x) { return x.ID === String(params.id); });
+  if (!r) throw new Error("Accident introuvable");
+  if (["ouvert", "en_cours", "clos"].indexOf(params.statut) !== -1) sh.getRange(r._row, COL_ACC.STATUT).setValue(params.statut);
+  const note = String(params.note || "").trim().substring(0, 400);
+  if (note) sh.getRange(r._row, COL_ACC.SUITE).setValue((r.SUITE ? r.SUITE + "\n" : "") + heureDakar_(Date.now()) + " " + dakarJour_() + " — " + (u.NOM || u.EMAIL) + " : " + note);
+  return { ok: true };
+}
+
+// ── Heures de la journée (présence, heures supplémentaires) ────────────────────
+
+function journeeHeures_(j, retour, date) {
+  const debut = j && j.DEBUT ? new Date(j.DEBUT).getTime() : null;
+  let fin = j && j.FIN ? new Date(j.FIN).getTime() : null, estimee = false;
+  if (debut && !fin && retour) { fin = new Date(retour.TS).getTime(); estimee = true; }
+  if (debut && !fin && date === dakarJour_()) { fin = Date.now(); estimee = true; }
+  const dureeH = debut && fin ? Math.round((fin - debut) / 360000) / 10 : null;
+  return { debut: debut ? new Date(debut).toISOString() : null, fin: fin ? new Date(fin).toISOString() : null, finEstimee: estimee, dureeH: dureeH,
+    heuresSup: dureeH === null ? 0 : Math.max(0, Math.round((dureeH - CONFIG.JOURNEE_NORMALE_H) * 10) / 10) };
+}
+
+// ── Rapport quotidien ──────────────────────────────────────────────────────────
+
+function destinatairesRapport_() {
+  const p = String(PropertiesService.getScriptProperties().getProperty("RAPPORT_DEST") || "").split(/[,;\s]+/).filter(function(x) { return x.indexOf("@") > 0; }).map(function(x) { return x.toLowerCase(); });
+  if (p.length) return p.filter(function(x, i) { return p.indexOf(x) === i; });
+  const co = rows_(getSheet("UTILISATEURS"), COL_USR).filter(function(u) { return u.ACTIF && u.EMAIL && u.ROLE === "coordinateur"; }).map(function(u) { return String(u.EMAIL).toLowerCase(); });
+  const l = destinatairesFlotte_().concat(co);
+  return l.filter(function(x, i) { return l.indexOf(x) === i; });
+}
+function getParamsRapport(params) {
+  flotteAutorise_(params.acteurEmail);
+  const brut = String(PropertiesService.getScriptProperties().getProperty("RAPPORT_DEST") || "").trim();
+  return { ok: true, destinataires: destinatairesRapport_(), personnalise: !!brut, heure: CONFIG.RAPPORT_HEURE, journeeNormaleH: CONFIG.JOURNEE_NORMALE_H, ciblePct: CONFIG.REMPLISSAGE_CIBLE_PCT };
+}
+function setParamsRapport(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
+  const l = String(params.destinataires || "").split(/[,;\s]+/).filter(function(x) { return x; });
+  const mauvais = l.filter(function(x) { return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); });
+  if (mauvais.length) throw new Error("Adresse email invalide : " + mauvais[0]);
+  if (l.length) PropertiesService.getScriptProperties().setProperty("RAPPORT_DEST", l.join(",")); else PropertiesService.getScriptProperties().deleteProperty("RAPPORT_DEST");
+  return { ok: true, destinataires: destinatairesRapport_() };
+}
+
+function rapportQuotidienDonnees_(date) {
+  date = date || dakarJour_();
+  const jourDe = function(v) { return v ? toIsoDate_(new Date(v)) : ""; };
+  const chs = chauffeursCodes_().filter(actifChauffeur_);
+  const jours = rows_(journeeSheet_(), COL_JOURNEE).filter(function(j) { return toIsoDate_(j.DATE) === date; });
+  const ctrls = rows_(ctrlSheet_(), COL_CTRL).filter(function(x) { return toIsoDate_(x.DATE) === date; });
+  const chgs = rows_(chargementSheet_(), COL_CHG).filter(function(x) { return toIsoDate_(x.DATE) === date; }).map(chargementVue_);
+  const accs = rows_(accidentSheet_(), COL_ACC).map(accidentVue_).filter(function(x) { return x.date === date; });
+  const expsAll = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP), expById = {}; expsAll.forEach(function(e) { expById[e.ID] = e; });
+  const cmds = getCmdsCache();
+  const nomClient = function(expId) { return (cmds[(expById[expId] || {}).CMD_ID] || {}).NOM_CLIENT || ""; };
+  const prevues = expsAll.filter(function(e) { return e.MODE_LIVRAISON === "interne" && !e.ARCHIVED_AT && toIsoDate_(e.DATE_LIVRAISON_PREVUE) === date; });
+  const miss = rows_(misSheet_(), COL_MIS), missJour = miss.filter(function(m) { return jourDe(m.T_LIVRE || m.T_ECHEC) === date; });
+  const misParExp = {}; miss.forEach(function(m) { misParExp[m.EXP_ID] = m; });
+  const livreesJ = missJour.filter(function(m) { return m.STATUT === "livre"; }), echecsJ = missJour.filter(function(m) { return m.STATUT === "echec"; });
+  const aTemps = livreesJ.filter(function(m) { const e = expById[m.EXP_ID] || {}, prev = toIsoDate_(e.DATE_LIVRAISON_PREVUE); return !prev || date <= prev; }).length;
+  const restantes = prevues.filter(function(e) { const m = misParExp[e.ID]; return !m || m.STATUT !== "livre"; });
+
+  const lignes = chs.map(function(c) {
+    const j = jours.filter(function(x) { return x.CHAUFFEUR_ID === c.ID; }).pop() || null;
+    const cc = ctrls.filter(function(x) { return x.CHAUFFEUR_ID === c.ID; });
+    const dep = cc.filter(function(x) { return x.TYPE === "depart"; }).shift() || null, ret = cc.filter(function(x) { return x.TYPE === "retour"; }).pop() || null;
+    const mm = missJour.filter(function(m) { return m.CHAUFFEUR_ID === c.ID; });
+    const liv = mm.filter(function(m) { return m.STATUT === "livre"; }), ech = mm.filter(function(m) { return m.STATUT === "echec"; });
+    const mesPrev = prevues.filter(function(e) { return e.CHAUFFEUR_FLOTTE_ID === c.ID; });
+    const mesChg = chgs.filter(function(x) { return x.type === "interne" && x.plaque === String(c.PLAQUE).toUpperCase() && (!x.chauffeur || x.chauffeur === c.NOM); });
+    const tonnage = mesChg.reduce(function(a, x) { return a + x.tonnageT; }, 0), cap = mesChg.reduce(function(a, x) { return a + (x.capaciteT || 0); }, 0);
+    const tonnageAvecCap = mesChg.filter(function(x) { return x.capaciteT > 0; }).reduce(function(a, x) { return a + x.tonnageT; }, 0);   // le taux ne compte que les chargements dont la capacité est connue
+    const h = journeeHeures_(j, ret, date);
+    const km = j && j.KM_REEL !== "" ? Number(j.KM_REEL) : null;
+    const ctl = function(x) { return x ? { fait: true, heure: heureDakar_(x.TS), km: Number(x.KM), carburant: x.CARBURANT, etat: x.ETAT, proprete: x.PROPRETE || "", photosCompteur: String(x.FICHIERS_COMPTEUR || "").split(",").filter(Boolean).length, photosEtat: String(x.FICHIERS || "").split(",").filter(Boolean).length } : { fait: false }; };
+    return { id: c.ID, nom: c.NOM, plaque: c.PLAQUE, journee: h, kmGps: km, kmCompteur: dep && ret ? Number(ret.KM) - Number(dep.KM) : null, controleDepart: ctl(dep), controleRetour: ctl(ret),
+      prevues: mesPrev.length, livrees: liv.length, echecs: ech.length, reserves: liv.filter(function(m) { return m.RESERVES; }).length, sansBl: liv.filter(function(m) { return String(m.ALERTES || "").indexOf("SANS_BL") !== -1; }).length,
+      tonnageT: Math.round(tonnage * 100) / 100, capaciteT: cap > 0 ? cap : null, tauxPct: cap > 0 ? Math.round(tonnageAvecCap / cap * 1000) / 10 : null, accidents: accs.filter(function(a) { return a.plaque === c.PLAQUE; }).length };
+  }).filter(function(l) { return l.journee.debut || l.prevues || l.livrees || l.echecs || l.tonnageT || l.controleDepart.fait || l.accidents; });
+
+  const incidents = [];
+  echecsJ.forEach(function(m) { incidents.push({ type: "echec", heure: heureDakar_(m.T_ECHEC), chauffeur: (chs.find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {}).NOM || "", titre: "Livraison impossible — " + nomClient(m.EXP_ID), detail: m.ECHEC_MOTIF || "" }); });
+  livreesJ.filter(function(m) { return m.RESERVES; }).forEach(function(m) { incidents.push({ type: "reserve", heure: heureDakar_(m.T_LIVRE), chauffeur: (chs.find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {}).NOM || "", titre: "Réserve du client — " + nomClient(m.EXP_ID), detail: m.RESERVES }); });
+  livreesJ.filter(function(m) { return String(m.ALERTES || "").indexOf("SANS_SIGNATURE") !== -1; }).forEach(function(m) { incidents.push({ type: "signature", heure: heureDakar_(m.T_LIVRE), chauffeur: (chs.find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {}).NOM || "", titre: "Livré sans signature — " + nomClient(m.EXP_ID), detail: "" }); });
+  accs.forEach(function(a) { incidents.push({ type: "accident", heure: heureDakar_(a.at), chauffeur: a.chauffeur, titre: "ACCIDENT — " + a.plaque + " (" + ACC_GRAVITES[a.gravite] + ")", detail: a.description + (a.adresse ? " — " + a.adresse : "") }); });
+  ctrls.filter(function(x) { return x.ETAT !== "ok"; }).forEach(function(x) { incidents.push({ type: "vehicule", heure: heureDakar_(x.TS), chauffeur: x.CHAUFFEUR_NOM, titre: (x.ETAT === "dommage" ? "Dommage" : "Problème mécanique") + " — " + x.PLAQUE, detail: x.REMARQUE || "" }); });
+  ctrls.filter(function(x) { return x.PROPRETE === "sale"; }).forEach(function(x) { incidents.push({ type: "proprete", heure: heureDakar_(x.TS), chauffeur: x.CHAUFFEUR_NOM, titre: "Camion sale — " + x.PLAQUE, detail: "Contrôle " + (x.TYPE === "depart" ? "de départ" : "de retour") }); });
+  chgs.filter(function(x) { return x.tauxPct !== null && x.tauxPct > CONFIG.REMPLISSAGE_SURCHARGE_PCT; }).forEach(function(x) { incidents.push({ type: "surcharge", heure: heureDakar_(x.at), chauffeur: x.chauffeur, titre: "Surcharge — " + x.plaque, detail: x.tonnageT + " t pour " + x.capaciteT + " t (" + x.tauxPct + " %)" }); });
+  const dejaVus = ["ACCIDENT", "VEHICULE", "RESERVE", "PROPRETE", "SURCHARGE"];
+  const noms = {}; chs.forEach(function(c) { noms[c.ID] = c.NOM; });
+  rows_(alerteSheet_(), { TS: 1, TYPE: 2, CHAUFFEUR_ID: 3, EXP_ID: 4, TITRE: 5, TEXTE: 6 }).filter(function(a) { return jourDe(a.TS) === date && dejaVus.indexOf(a.TYPE) === -1; })
+    .forEach(function(a) { incidents.push({ type: String(a.TYPE).toLowerCase(), heure: heureDakar_(a.TS), chauffeur: noms[a.CHAUFFEUR_ID] || "", titre: a.TITRE, detail: a.TEXTE }); });
+  incidents.sort(function(a, b) { return String(a.heure).localeCompare(String(b.heure)); });
+
+  const sommeChg = chargementsResume_(chgs);
+  const sousTraitants = chgs.filter(function(x) { return x.type === "sous_traitant"; });
+  const km = Math.round(lignes.reduce(function(a, l) { return a + (l.kmGps || 0); }, 0));
+  const hSup = Math.round(lignes.reduce(function(a, l) { return a + l.journee.heuresSup; }, 0) * 10) / 10;
+  const tot = livreesJ.length + echecsJ.length;
+  return { ok: true, date: date, activite: !!(lignes.length || prevues.length || chgs.length || accs.length),
+    resume: { prevues: prevues.length, livrees: livreesJ.length, echecs: echecsJ.length, restantes: restantes.length, tauxReussitePct: tot ? Math.round(livreesJ.length / tot * 100) : null,
+      ponctualitePct: livreesJ.length ? Math.round(aTemps / livreesJ.length * 100) : null, chauffeursActifs: lignes.filter(function(l) { return l.journee.debut; }).length, km: km, heuresSup: hSup,
+      controlesManquants: lignes.filter(function(l) { return l.journee.debut && (!l.controleDepart.fait || (l.journee.fin && !l.controleRetour.fait)); }).length,
+      tonnageT: sommeChg.total.tonnageT, tauxRemplissagePct: sommeChg.total.tauxPct, sousRemplis: sommeChg.total.sousRemplis, surcharges: sommeChg.total.surcharges, accidents: accs.length },
+    chauffeurs: lignes, sousTraitants: sousTraitants, restantes: restantes.map(function(e) { return { expId: e.ID, client: nomClient(e.ID), chauffeur: noms[e.CHAUFFEUR_FLOTTE_ID] || "Non attribuée" }; }),
+    incidents: incidents, ciblePct: CONFIG.REMPLISSAGE_CIBLE_PCT, journeeNormaleH: CONFIG.JOURNEE_NORMALE_H };
+}
+
+function rapportQuotidienHtml_(d) {
+  const r = d.resume, th = 'style="padding:6px 8px;text-align:left;background:#f1f5f9;font-size:12px"', td = 'style="padding:6px 8px;border-bottom:1px solid #e2e8f0;font-size:13px"';
+  const pct = function(v) { return v === null || v === undefined ? "—" : v + " %"; };
+  const dj = d.date.split("-").reverse().join("/");
+  const kpi = function(lbl, val, sub) { return '<td style="padding:10px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;text-align:center"><div style="font-size:22px;font-weight:bold;color:#1a3a5c">' + val + '</div><div style="font-size:11px;color:#64748b">' + lbl + (sub ? "<br>" + sub : "") + '</div></td>'; };
+  const pr = { propre: "Propre", correcte: "Correcte", sale: "SALE" };
+  const ctl = function(c) { return c.fait ? c.heure + " · " + c.km + " km" + (c.proprete ? " · " + pr[c.proprete] : "") + (c.etat && c.etat !== "ok" ? " · ⚠ " + c.etat : "") : "<span style='color:#b91c1c'>non fait</span>"; };
+  let h = '<div style="font-family:Arial,sans-serif;max-width:760px;color:#1e293b"><h2 style="color:#1a3a5c;margin-bottom:2px">DMC Livraisons — Rapport quotidien</h2><p style="color:#64748b;margin-top:0">Activité de livraison du ' + dj + '</p>' +
+    '<table cellspacing="6" style="width:100%;border-collapse:separate"><tr>' + kpi("Livrées", r.livrees + " / " + r.prevues, "prévues") + kpi("Échecs", r.echecs) + kpi("Réussite", pct(r.tauxReussitePct)) + kpi("Ponctualité", pct(r.ponctualitePct)) + '</tr><tr>' +
+    kpi("Km parcourus", r.km) + kpi("Heures sup.", r.heuresSup + " h", "au-delà de " + d.journeeNormaleH + " h") + kpi("Tonnage chargé", r.tonnageT + " t") + kpi("Remplissage", pct(r.tauxRemplissagePct), "cible " + d.ciblePct + " %") + '</tr></table>';
+  h += '<h3>Incidents (' + d.incidents.length + ')</h3>';
+  h += d.incidents.length ? '<table style="border-collapse:collapse;width:100%"><tr><th ' + th + '>Heure</th><th ' + th + '>Chauffeur</th><th ' + th + '>Incident</th></tr>' +
+    d.incidents.map(function(i) { return '<tr><td ' + td + '>' + esc_(i.heure) + '</td><td ' + td + '>' + esc_(i.chauffeur) + '</td><td ' + td + '><b>' + esc_(i.titre) + '</b>' + (i.detail ? '<br><span style="color:#64748b">' + esc_(i.detail) + '</span>' : '') + '</td></tr>'; }).join("") + '</table>'
+    : '<p style="color:#15803d">Aucun incident signalé aujourd\'hui.</p>';
+  h += '<h3>Chauffeurs et camions</h3><table style="border-collapse:collapse;width:100%"><tr><th ' + th + '>Chauffeur</th><th ' + th + '>Journée</th><th ' + th + '>Livraisons</th><th ' + th + '>Km</th><th ' + th + '>Départ</th><th ' + th + '>Retour</th><th ' + th + '>Charge</th></tr>' +
+    d.chauffeurs.map(function(l) {
+      const j = l.journee;
+      return '<tr><td ' + td + '><b>' + esc_(l.nom) + '</b><br><span style="color:#64748b">' + esc_(l.plaque) + '</span></td><td ' + td + '>' + (j.debut ? heureDakar_(j.debut) + " → " + (j.fin ? heureDakar_(j.fin) + (j.finEstimee ? "*" : "") : "en cours") + (j.dureeH !== null ? "<br>" + j.dureeH + " h" + (j.heuresSup > 0 ? " <b style='color:#b45309'>(+" + j.heuresSup + " h sup.)</b>" : "") : "") : "<span style='color:#b91c1c'>non démarrée</span>") +
+        '</td><td ' + td + '>' + l.livrees + "/" + (l.livrees + l.echecs) + (l.reserves ? "<br>" + l.reserves + " réserve(s)" : "") + '</td><td ' + td + '>' + (l.kmGps === null ? "—" : l.kmGps + " (GPS)") + (l.kmCompteur !== null ? "<br>" + l.kmCompteur + " (compteur)" : "") +
+        '</td><td ' + td + '>' + ctl(l.controleDepart) + '</td><td ' + td + '>' + ctl(l.controleRetour) + '</td><td ' + td + '>' + (l.tonnageT ? l.tonnageT + " t" + (l.tauxPct !== null ? "<br>" + l.tauxPct + " %" : "") : "—") + '</td></tr>';
+    }).join("") + '</table><p style="color:#94a3b8;font-size:11px">* fin de journée estimée (journée non terminée dans l\'application).</p>';
+  if (d.sousTraitants.length) {
+    h += '<h3>Camions sous-traitants</h3><table style="border-collapse:collapse;width:100%"><tr><th ' + th + '>Transporteur</th><th ' + th + '>Plaque</th><th ' + th + '>Chargé</th><th ' + th + '>Capacité</th><th ' + th + '>Remplissage</th></tr>' +
+      d.sousTraitants.map(function(x) { return '<tr><td ' + td + '>' + esc_(x.transporteur) + '</td><td ' + td + '>' + esc_(x.plaque) + '</td><td ' + td + '>' + x.tonnageT + ' t</td><td ' + td + '>' + (x.capaciteT || "—") + ' t</td><td ' + td + '>' + pct(x.tauxPct) + '</td></tr>'; }).join("") + '</table>';
+  }
+  if (d.restantes.length) h += '<h3>Livraisons prévues non effectuées (' + d.restantes.length + ')</h3><ul>' + d.restantes.map(function(x) { return '<li>' + esc_(x.client) + ' — ' + esc_(x.chauffeur) + '</li>'; }).join("") + '</ul>';
+  return h + '<p style="margin-top:18px"><a href="' + CONFIG.FRONTEND_URL + '#/flotte/rapport">Ouvrir le rapport dans DMC Livraisons</a></p></div>';
+}
+
+function rapportQuotidienEnvoyer_(d, dest) {
+  const r = d.resume, dj = d.date.split("-").reverse().join("/");
+  if (!dest.length) throw new Error("Aucun destinataire : renseignez-les dans la page « Rapport du jour »");
+  GmailApp.sendEmail(dest.join(","), "[DMC Livraisons] Rapport quotidien du " + dj + " — " + r.livrees + " livrée(s), " + d.incidents.length + " incident(s)", "Rapport quotidien (voir la version HTML).", { htmlBody: rapportQuotidienHtml_(d), name: "DMC Livraisons" });
+  try {
+    sendChatMessage({ text: "📋 *Rapport quotidien " + dj + "* : " + r.livrees + "/" + r.prevues + " livrées, " + r.echecs + " échec(s), " + r.km + " km, " + r.heuresSup + " h sup., " + r.tonnageT + " t chargées" +
+      (r.tauxRemplissagePct !== null ? " (remplissage " + r.tauxRemplissagePct + " %)" : "") + ", " + d.incidents.length + " incident(s)" + (r.accidents ? " dont " + r.accidents + " ACCIDENT(S) 🚨" : "") + ". Détail envoyé par email.\n" + CONFIG.FRONTEND_URL + "#/flotte/rapport" });
+  } catch (e) { console.error("rapport chat : " + e.message); }
+  return { ok: true, destinataires: dest.length };
+}
+
+/** Déclencheur quotidien (19 h) : n'envoie rien les jours sans aucune activité (dimanche, jours fériés). */
+function rapportQuotidien() {
+  const d = rapportQuotidienDonnees_(dakarJour_());
+  if (!d.activite) return { ok: true, ignore: true };
+  return rapportQuotidienEnvoyer_(d, destinatairesRapport_());
+}
+function getRapportQuotidien(params) {
+  flotteAutorise_(params.acteurEmail);
+  return rapportQuotidienDonnees_(params.date ? toIsoDate_(params.date) : dakarJour_());
+}
+function envoyerRapportQuotidien(params) {
+  const u = flotteAutorise_(params.acteurEmail);
+  const d = rapportQuotidienDonnees_(params.date ? toIsoDate_(params.date) : dakarJour_());
+  return rapportQuotidienEnvoyer_(d, params.moiSeulement ? [String(u.EMAIL).toLowerCase()] : destinatairesRapport_());
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle, BatteryLow, Camera, CheckCircle2, CloudOff, Clock, MapPin, Navigation, PackageCheck,
-  Phone, PlayCircle, StopCircle, Truck, XCircle, Satellite, Loader2, ClipboardCheck, Fuel, ScanLine, Share2,
+  Phone, PlayCircle, StopCircle, Truck, XCircle, Satellite, Loader2, ClipboardCheck, Fuel, ScanLine, Share2, Scale, Siren,
 } from "lucide-react";
 import { api, ApiError } from "@/api/appsScript";
 import { useAuth } from "@/lib/auth";
@@ -13,11 +13,12 @@ import { MultiPhotoCapture } from "@/components/MultiPhotoCapture";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ScanQr, lireQrBon } from "@/components/ScanQr";
 import { ModaleControleVehicule, ModalePlein } from "@/components/chauffeur/ModalesVehicule";
+import { ModaleAccident, ModaleChargement } from "@/components/chauffeur/ModalesTerrain";
 import { TourneeCard } from "@/components/chauffeur/TourneeCard";
 import { distanceM, formatDistance, positionPrecise } from "@/lib/geo";
 import { demoActif } from "@/demo/mode";
 import { ajouterFile, effacerRefus, estErreurReseau, lireFile, lireRefus, viderFile, type Refus } from "@/lib/chauffeurQueue";
-import { LIBELLES_RESERVE, type ActionChauffeur, type ControleVehiculeInput, type EtapeChauffeur, type MissionChauffeur, type PleinInput, type StatutMission, type TypeReserve } from "@/types/chauffeur";
+import { LIBELLES_RESERVE, type AccidentInput, type ActionChauffeur, type ChargementInput, type ControleVehiculeInput, type EtapeChauffeur, type MissionChauffeur, type PleinInput, type StatutMission, type TypeReserve } from "@/types/chauffeur";
 import { cn } from "@/lib/cn";
 
 const STATUT_APRES: Record<EtapeChauffeur, StatutMission> = { recupere: "recupere", arrive: "arrive", livre: "livre", echec: "echec" };
@@ -52,6 +53,8 @@ export default function ChauffeurPage() {
   const [echec, setEchec] = useState<MissionChauffeur | null>(null);
   const [controle, setControle] = useState<{ type: "depart" | "retour"; apresStop?: boolean } | null>(null);
   const [plein, setPlein] = useState(false);
+  const [chargement, setChargement] = useState(false);
+  const [accident, setAccident] = useState(false);
   const [scanPour, setScanPour] = useState<MissionChauffeur | null>(null);
   const [bonsScannes, setBonsScannes] = useState<Set<string>>(new Set());
 
@@ -79,6 +82,8 @@ export default function ChauffeurPage() {
       if (a.type === "journee") return api.chauffeur.journee(email, a.payload.action as "start" | "stop", a.payload.position as { lat: number; lon: number } | undefined);
       if (a.type === "controle") return api.chauffeur.controleVehicule(email, { ...(a.payload as unknown as ControleVehiculeInput), clientId: a.clientId });
       if (a.type === "plein") return api.chauffeur.plein(email, { ...(a.payload as unknown as PleinInput), clientId: a.clientId });
+      if (a.type === "chargement") return api.chauffeur.chargement(email, { ...(a.payload as unknown as ChargementInput), clientId: a.clientId });
+      if (a.type === "accident") return api.chauffeur.accident(email, { ...(a.payload as unknown as AccidentInput), clientId: a.clientId, clientTs: a.clientTs });
       return api.chauffeur.jalon(email, { ...a.payload, clientId: a.clientId, clientTs: a.clientTs });
     },
     [email],
@@ -170,6 +175,8 @@ export default function ChauffeurPage() {
       toast.success(r === "envoye" ? "Contrôle enregistré" : "Contrôle gardé sur l'appareil — envoi dès que le réseau revient");
       setControle(null);
       if (apresStop) void journee("stop");
+      // Contrôle de départ fait : on enchaîne sur le tonnage chargé, avant de partir en tournée
+      else if (input.type === "depart" && vehicule && vehicule.chargements === 0 && vehicule.nbLivraisonsJour > 0) setChargement(true);
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
@@ -182,6 +189,30 @@ export default function ChauffeurPage() {
       const r = await executer({ clientId: nouvelId(), clientTs: Date.now(), type: "plein", libelle: "Plein de carburant", payload: input as unknown as Record<string, unknown> });
       toast.success(r === "envoye" ? "Plein enregistré" : "Plein gardé sur l'appareil — envoi dès que le réseau revient");
       setPlein(false);
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
+      return false;
+    }
+  }
+
+  async function enregistrerChargement(input: ChargementInput) {
+    try {
+      const r = await executer({ clientId: nouvelId(), clientTs: Date.now(), type: "chargement", libelle: "Tonnage chargé", payload: input as unknown as Record<string, unknown> });
+      toast.success(r === "envoye" ? "Chargement enregistré" : "Chargement gardé sur l'appareil — envoi dès que le réseau revient");
+      setChargement(false);
+      return true;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
+      return false;
+    }
+  }
+
+  async function enregistrerAccident(input: AccidentInput) {
+    try {
+      const r = await executer({ clientId: nouvelId(), clientTs: Date.now(), type: "accident", libelle: "Déclaration d'accident", payload: input as unknown as Record<string, unknown> });
+      toast.success(r === "envoye" ? "Accident déclaré : le responsable est prévenu" : "Déclaration gardée sur l'appareil — envoi dès que le réseau revient");
+      setAccident(false);
       return true;
     } catch (e) {
       toast.error(e instanceof Error ? e.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur");
@@ -306,6 +337,13 @@ export default function ChauffeurPage() {
         {journeeActive && vehicule && (
           <div className="grid grid-cols-2 gap-2">
             <button
+              className={cn("card col-span-2 flex items-center justify-center gap-2 p-3 text-sm font-medium", vehicule.chargements === 0 && vehicule.nbLivraisonsJour > 0 ? "border-amber-300 bg-amber-50 text-amber-900" : "text-slate-700")}
+              onClick={() => setChargement(true)}
+            >
+              <Scale className="h-4 w-4" />
+              {vehicule.chargements === 0 ? "Déclarer le tonnage chargé" : `Tonnage déclaré : ${vehicule.tonnageJourT} t${vehicule.capaciteT ? ` (${Math.round((vehicule.tonnageJourT / (vehicule.capaciteT * vehicule.chargements)) * 100)} %)` : ""} — ajouter`}
+            </button>
+            <button
               className={cn("card flex items-center justify-center gap-2 p-3 text-sm font-medium", !vehicule.departFait ? "border-amber-300 bg-amber-50 text-amber-900" : "text-slate-700")}
               onClick={() => setControle({ type: vehicule.departFait && !vehicule.retourFait ? "retour" : "depart" })}
             >
@@ -317,6 +355,12 @@ export default function ChauffeurPage() {
             </button>
           </div>
         )}
+        <button
+          className="flex w-full items-center justify-center gap-2 rounded-ctl border border-red-300 bg-white p-3 text-sm font-semibold text-red-700 hover:bg-red-50"
+          onClick={() => setAccident(true)}
+        >
+          <Siren className="h-4 w-4" /> Déclarer un accident
+        </button>
         {journeeActive && missions.filter((m) => ["a_recuperer", "recupere"].includes(statutDe.get(m.expId) ?? m.statut)).length >= 2 && <TourneeCard email={email} />}
 
         {isLoading && <p className="py-8 text-center text-sm text-slate-500">Chargement…</p>}
@@ -365,9 +409,22 @@ export default function ChauffeurPage() {
         ))}
       </div>
 
+      {chargement && vehicule && (
+        <ModaleChargement
+          plaque={vehicule.plaque}
+          capaciteT={vehicule.capaciteT}
+          nbLivraisons={vehicule.nbLivraisonsJour}
+          tonnageDejaT={vehicule.tonnageJourT}
+          onClose={() => setChargement(false)}
+          onValider={enregistrerChargement}
+        />
+      )}
+      {accident && <ModaleAccident plaque={vehicule?.plaque ?? data?.chauffeur.plaque ?? ""} onClose={() => setAccident(false)} onValider={enregistrerAccident} />}
+
       {livraison && (
         <ModaleLivraison
           m={livraison}
+          blObligatoire={data?.params.blObligatoire ?? true}
           photosMin={data?.params.photosMin ?? 1}
           photosMax={data?.params.photosMax ?? 8}
           onClose={() => setLivraison(null)}
@@ -547,12 +604,13 @@ function CarteMission(props: {
   );
 }
 
-function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
-  m: MissionChauffeur; photosMin: number; photosMax: number; onClose: () => void;
+function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onValider }: {
+  m: MissionChauffeur; photosMin: number; photosMax: number; blObligatoire: boolean; onClose: () => void;
   onValider: (extra: Record<string, unknown>) => Promise<boolean>;
 }) {
   const toast = useToast();
   const [photos, setPhotos] = useState<string[]>([]);
+  const [photosBl, setPhotosBl] = useState<string[]>([]);
   const [signature, setSignature] = useState<string | null>(null);
   const [signataire, setSignataire] = useState("");
   const [commentaire, setCommentaire] = useState("");
@@ -576,13 +634,14 @@ function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
   }, [m.point]);
 
   async function valider() {
-    if (photos.length < photosMin) { toast.error(`Prenez au moins ${photosMin} photo de la marchandise livrée.`); return; }
+    if (photos.length < photosMin) { toast.error(`Prenez au moins ${photosMin} photo de la marchandise déchargée.`); return; }
+    if (blObligatoire && photosBl.length < 1) { toast.error("Photographiez le bon de livraison signé par le client."); return; }
     if (horsZone && horsZoneMotif.trim().length < 5) { toast.error("Vous êtes loin de l'adresse du client : expliquez pourquoi."); return; }
     if (avecReserve && descReserve.trim().length < 5) { toast.error("Décrivez la réserve : colis concernés, quantité…"); return; }
     if (avecReserve && photosReserve.length < 1) { toast.error("Prenez une photo de la réserve (colis abîmé, manque…)."); return; }
     setEnvoi(true);
     const ok = await onValider({
-      photos, signature: signature ?? undefined, signataire: signataire.trim(), commentaire: commentaire.trim(), horsZoneMotif: horsZoneMotif.trim() || undefined,
+      photos, photosBl, signature: signature ?? undefined, signataire: signataire.trim(), commentaire: commentaire.trim(), horsZoneMotif: horsZoneMotif.trim() || undefined,
       ...(avecReserve ? { reserve: { type: typeReserve, description: descReserve.trim() }, photosReserve } : {}),
     });
     if (!ok) setEnvoi(false);
@@ -611,12 +670,20 @@ function ModaleLivraison({ m, photosMin, photosMax, onClose, onValider }: {
           </Bandeau>
         )}
         <MultiPhotoCapture
-          label="Photos de la marchandise livrée"
+          label="Photos de la marchandise déchargée"
           hint="Marchandise posée au sol, chez le client. Prenez du recul pour tout montrer."
           values={photos}
           onChange={setPhotos}
           required
           maxPhotos={photosMax}
+        />
+        <MultiPhotoCapture
+          label="Photo du bon de livraison signé"
+          hint="Le BL papier signé et tamponné par le client, bien lisible et à plat."
+          values={photosBl}
+          onChange={setPhotosBl}
+          required={blObligatoire}
+          maxPhotos={3}
         />
         <div className="rounded-ctl border border-slate-200 p-3">
           <label className="flex items-center gap-2 text-sm font-medium text-slate-900">

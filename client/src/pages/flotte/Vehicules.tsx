@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ClipboardCheck, Fuel, Pencil, Wrench } from "lucide-react";
+import { PhotoFlotte } from "@/components/flotte/PhotoFlotte";
 import { api } from "@/api/appsScript";
 import { FlotteLayout } from "@/components/FlotteLayout";
 import { BarreFiltres } from "@/components/FiltresPortee";
@@ -80,9 +81,9 @@ function CarteVehicule({ v, peutModifier, onEdit }: { v: VehiculeFlotte; peutMod
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="text-lg font-semibold tracking-wide text-slate-900">{v.plaque}</div>
-          <div className="text-xs text-slate-500">{v.chauffeurs.join(", ") || "Aucun chauffeur"}{v.libelle ? ` · ${v.libelle}` : ""}</div>
+          <div className="text-xs text-slate-500">{v.chauffeurs.join(", ") || "Aucun chauffeur"}{v.libelle ? ` · ${v.libelle}` : ""}{v.capaciteT ? ` · ${v.capaciteT} t` : " · capacité non renseignée"}</div>
         </div>
-        {peutModifier && <button className="btn-outline gap-1.5" onClick={onEdit}><Pencil className="h-3.5 w-3.5" /> Entretien</button>}
+        {peutModifier && <button className="btn-outline gap-1.5" onClick={onEdit}><Pencil className="h-3.5 w-3.5" /> Modifier</button>}
       </div>
       <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-3">
         <Item l="Kilométrage compteur" v={v.dernierKm ? `${v.dernierKm.toLocaleString("fr-FR")} km` : "—"} />
@@ -119,22 +120,18 @@ function LigneControle({ c }: { c: ControleVehicule }) {
         <div className="font-medium text-slate-900">{c.plaque} <span className="text-xs font-normal text-slate-500">· {c.chauffeur} · {c.type === "depart" ? "Départ" : "Retour"} · {dateFr(c.at)}</span></div>
         <div className="flex items-center gap-2 text-xs">
           <span className="text-slate-600">{c.km.toLocaleString("fr-FR")} km · carburant {CARB[c.carburant] ?? c.carburant}</span>
+          {c.proprete && <span className={cn("rounded-full px-2 py-0.5 font-medium", c.proprete === "sale" ? "bg-red-100 text-red-800" : c.proprete === "propre" ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800")}>{c.proprete === "sale" ? "Sale" : c.proprete === "propre" ? "Propre" : "Correcte"}</span>}
           {c.etat !== "ok" && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">{c.etat === "dommage" ? "Dommage" : "Problème"}</span>}
         </div>
       </button>
       {c.remarque && <p className="mt-1 text-sm text-slate-700">{c.remarque}</p>}
-      {ouvert && <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{c.fichiers.map((id) => <Photo key={id} fileId={id} />)}</div>}
+      {ouvert && (
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {(c.fichiersCompteur ?? []).map((id) => <PhotoFlotte key={id} fileId={id} alt="Tableau de bord" legende="Tableau de bord" />)}
+          {c.fichiers.map((id) => <PhotoFlotte key={id} fileId={id} alt="État du camion" legende="État du camion" />)}
+        </div>
+      )}
     </div>
-  );
-}
-
-function Photo({ fileId }: { fileId: string }) {
-  const { user } = useAuth();
-  const { data, isLoading } = useQuery({ queryKey: ["flotte-fichier", fileId], queryFn: () => api.flotteSuivi.fichier(user!.email, fileId), enabled: !!user, staleTime: Infinity });
-  return data ? (
-    <a href={data.dataUrl} target="_blank" rel="noreferrer"><img src={data.dataUrl} alt="Photo du véhicule" className="aspect-square w-full rounded-lg border border-slate-200 object-cover" /></a>
-  ) : (
-    <div className="flex aspect-square items-center justify-center rounded-lg bg-slate-50 text-xs text-slate-400">{isLoading ? "Chargement…" : "Indisponible"}</div>
   );
 }
 
@@ -146,21 +143,24 @@ function ModaleEntretien({ v, onClose }: { v: VehiculeFlotte; onClose: () => voi
   const [intervalle, setIntervalle] = useState(v.entretien.intervalleKm ? String(v.entretien.intervalleKm) : "");
   const [dernierKm, setDernierKm] = useState(v.entretien.dernierKm ? String(v.entretien.dernierKm) : "");
   const [dernierDate, setDernierDate] = useState(v.entretien.dernierDate ?? "");
+  const [capacite, setCapacite] = useState(v.capaciteT ? String(v.capaciteT) : "");
 
   const m = useMutation({
     mutationFn: () => api.flotteSuivi.majVehicule({
       acteurEmail: user!.email, plaque: v.plaque, libelle: libelle.trim(),
       intervalleKm: Number(intervalle) || 0, dernierEntretienKm: Number(dernierKm) || 0, dernierEntretienDate: dernierDate,
+      capaciteT: parseFloat(capacite.replace(",", ".")) || 0,
     }),
     onSuccess: () => { toast.success("Entretien enregistré"); void qc.invalidateQueries({ queryKey: ["flotte-vehicules"] }); onClose(); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
   });
 
   return (
-    <Modal open onClose={onClose} title={`Entretien — ${v.plaque}`} size="sm"
+    <Modal open onClose={onClose} title={`Camion — ${v.plaque}`} size="sm"
       footer={<><button className="btn-outline" onClick={onClose}>Annuler</button><button className="btn-primary" onClick={() => m.mutate()} disabled={m.isPending}>{m.isPending ? "Enregistrement…" : "Enregistrer"}</button></>}>
       <div className="space-y-3">
         <div><label className="label" htmlFor="lib">Description du véhicule</label><input id="lib" className="input w-full" value={libelle} onChange={(e) => setLibelle(e.target.value)} placeholder="Ex. Camion 3,5 t Isuzu" /></div>
+        <div><label className="label" htmlFor="cap">Charge utile du camion (tonnes)</label><input id="cap" className="input w-full" inputMode="decimal" value={capacite} onChange={(e) => setCapacite(e.target.value)} placeholder="Ex. 10" /><p className="mt-1 text-xs text-slate-500">Sert à calculer le taux de remplissage (tonnage chargé ÷ charge utile).</p></div>
         <div><label className="label" htmlFor="int">Entretien tous les (km)</label><input id="int" className="input w-full" inputMode="numeric" value={intervalle} onChange={(e) => setIntervalle(e.target.value)} placeholder="Ex. 10000" /></div>
         <div><label className="label" htmlFor="dk">Compteur au dernier entretien (km)</label><input id="dk" className="input w-full" inputMode="numeric" value={dernierKm} onChange={(e) => setDernierKm(e.target.value)} /></div>
         <div><label className="label" htmlFor="dd">Date du dernier entretien</label><input id="dd" type="date" className="input w-full" value={dernierDate} onChange={(e) => setDernierDate(e.target.value)} /></div>

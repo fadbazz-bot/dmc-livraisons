@@ -46,7 +46,7 @@ export interface MissionsChauffeurReponse {
   journee: JourneeChauffeur | null;
   gps: { dernierPointAt: string; ageMin: number; precisionM: number | null; batterie: number | null } | null;
   missions: MissionChauffeur[];
-  params: { rayonDefautM: number; photosMin: number; photosMax: number; silenceMin: number };
+  params: { rayonDefautM: number; photosMin: number; photosMax: number; silenceMin: number; blObligatoire?: boolean };
 }
 
 /** Position relevée sur l'appareil au moment du clic. */
@@ -65,7 +65,7 @@ export interface ActionChauffeur {
   clientId: string;
   /** Heure réelle du clic sur l'appareil (ms) */
   clientTs: number;
-  type: "jalon" | "journee" | "controle" | "plein";
+  type: "jalon" | "journee" | "controle" | "plein" | "chargement" | "accident";
   payload: Record<string, unknown>;
   /** Pour l'affichage de la file d'attente */
   libelle: string;
@@ -143,7 +143,7 @@ export interface PreuveLivraison {
   traceReel: string;
   traceOpt: string;
   avis: { note: number; commentaire: string; at: string | null } | null;
-  fichiers: { id: string; fileId: string; type: "livraison_client" | "signature" | "echec_livraison" | "reserve_livraison" | "bl_pdf"; at: string | null; acteurNom: string; url: string }[];
+  fichiers: { id: string; fileId: string; type: "livraison_client" | "bl_signe" | "signature" | "echec_livraison" | "reserve_livraison" | "bl_pdf"; at: string | null; acteurNom: string; url: string }[];
 }
 
 export interface ConfigGps {
@@ -155,7 +155,8 @@ export interface ConfigGps {
 
 export type TypeAlerte =
   | "GPS_COUPE" | "ARRET_PROLONGE" | "TRAJET_LONG" | "HORS_ZONE" | "BATTERIE" | "JOURNEE_NON_DEMARREE"
-  | "VEHICULE" | "ENTRETIEN" | "RESERVE" | "AVIS_NEGATIF" | "KM_INCOHERENT";
+  | "VEHICULE" | "ENTRETIEN" | "RESERVE" | "AVIS_NEGATIF" | "KM_INCOHERENT"
+  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART";
 
 export interface AlerteFlotte {
   at: string;
@@ -168,6 +169,8 @@ export interface AlerteFlotte {
 
 export type NiveauCarburant = "plein" | "3/4" | "1/2" | "1/4" | "reserve";
 export type EtatVehicule = "ok" | "dommage" | "probleme";
+export type Proprete = "propre" | "correcte" | "sale";
+export const LIBELLES_PROPRETE: Record<Proprete, string> = { propre: "Propre", correcte: "Correcte", sale: "Sale" };
 export type TypeReserve = "colis_abime" | "manquant" | "refus_partiel" | "autre";
 
 export const LIBELLES_RESERVE: Record<TypeReserve, string> = {
@@ -182,6 +185,11 @@ export interface EtatVehiculeChauffeur {
   dernierKm: number;
   departFait: boolean;
   retourFait: boolean;
+  /** Charge utile du camion (tonnes), saisie dans Véhicules ; null = non renseignée */
+  capaciteT: number | null;
+  chargements: number;
+  tonnageJourT: number;
+  nbLivraisonsJour: number;
 }
 
 export interface ControleVehiculeInput {
@@ -190,7 +198,11 @@ export interface ControleVehiculeInput {
   carburant: NiveauCarburant;
   etat: EtatVehicule;
   remarque: string;
+  /** Tableau de bord (compteur) : preuve du kilométrage et de l'heure */
+  photosCompteur: string[];
+  /** État du camion : avant, arrière, côtés */
   photos: string[];
+  proprete: Proprete;
   position?: { lat: number; lon: number };
 }
 
@@ -224,6 +236,7 @@ export interface LienSuivi {
 export interface VehiculeFlotte {
   plaque: string;
   libelle: string;
+  capaciteT: number | null;
   chauffeurs: string[];
   kmGps: number;
   kmCompteur: number | null;
@@ -255,6 +268,8 @@ export interface ControleVehicule {
   etat: EtatVehicule;
   remarque: string;
   fichiers: string[];
+  fichiersCompteur: string[];
+  proprete: Proprete | "";
   lat: number | null;
   lon: number | null;
 }
@@ -304,4 +319,163 @@ export interface SuiviClientReponse {
   echecMotif?: string;
   avis?: { note: number } | null;
   expireLe?: string;
+}
+
+// ─── Tonnage / remplissage, accidents, rapport quotidien ─────────────────────
+
+export interface ChargementInput {
+  /** Tonnes chargées (ex. 8,5) */
+  tonnage: number;
+  remarque?: string;
+  /** Photo du ticket de pesée ou du chargement (facultatif) */
+  photoTicket?: string;
+  position?: { lat: number; lon: number };
+}
+
+export interface Chargement {
+  id: string;
+  date: string;
+  at: string;
+  type: "interne" | "sous_traitant";
+  chauffeur: string;
+  plaque: string;
+  transporteur: string;
+  capaciteT: number | null;
+  tonnageT: number;
+  tauxPct: number | null;
+  nbLivraisons: number | null;
+  remarque: string;
+  fichier: string;
+  par: string;
+}
+
+export interface ResumeChargements {
+  nb: number;
+  tonnageT: number;
+  tauxPct: number | null;
+  sousRemplis: number;
+  surcharges: number;
+}
+
+export interface ChargementsReponse {
+  dateDebut: string;
+  dateFin: string;
+  chargements: Chargement[];
+  resume: { total: ResumeChargements; interne: ResumeChargements; sousTraitant: ResumeChargements; ciblePct: number };
+  sousTraitants: { plaque: string; transporteur: string; capaciteT: number | null; chauffeur: string }[];
+}
+
+export type GraviteAccident = "leger" | "materiel" | "corporel";
+export const LIBELLES_GRAVITE: Record<GraviteAccident, string> = {
+  leger: "Léger (sans dégât important)",
+  materiel: "Dégâts matériels",
+  corporel: "Avec blessé(s)",
+};
+
+export interface AccidentInput {
+  gravite: GraviteAccident;
+  description: string;
+  photos: string[];
+  blesses: boolean;
+  tiers: boolean;
+  tiersInfo?: string;
+  police: boolean;
+  /** false = le camion ne peut plus rouler */
+  roulant: boolean;
+  position?: { lat: number; lon: number; accuracy?: number };
+}
+
+export interface Accident {
+  id: string;
+  at: string;
+  date: string;
+  chauffeur: string;
+  plaque: string;
+  gravite: GraviteAccident;
+  description: string;
+  blesses: boolean;
+  tiers: boolean;
+  tiersInfo: string;
+  police: boolean;
+  roulant: boolean;
+  lat: number | null;
+  lon: number | null;
+  precisionM: number | null;
+  sourcePosition: string;
+  adresse: string;
+  fichiers: string[];
+  livraisonsEnCours: string;
+  statut: "ouvert" | "en_cours" | "clos";
+  suite: string;
+}
+
+export interface AccidentsReponse {
+  dateDebut: string;
+  dateFin: string;
+  accidents: Accident[];
+  ouverts: number;
+}
+
+export interface ControleResume {
+  fait: boolean;
+  heure?: string;
+  km?: number;
+  carburant?: NiveauCarburant;
+  etat?: EtatVehicule;
+  proprete?: Proprete | "";
+  photosCompteur?: number;
+  photosEtat?: number;
+}
+
+export interface LigneRapportChauffeur {
+  id: string;
+  nom: string;
+  plaque: string;
+  journee: { debut: string | null; fin: string | null; finEstimee: boolean; dureeH: number | null; heuresSup: number };
+  kmGps: number | null;
+  kmCompteur: number | null;
+  controleDepart: ControleResume;
+  controleRetour: ControleResume;
+  prevues: number;
+  livrees: number;
+  echecs: number;
+  reserves: number;
+  sansBl: number;
+  tonnageT: number;
+  capaciteT: number | null;
+  tauxPct: number | null;
+  accidents: number;
+}
+
+export interface IncidentRapport {
+  type: string;
+  heure: string;
+  chauffeur: string;
+  titre: string;
+  detail: string;
+}
+
+export interface RapportQuotidien {
+  date: string;
+  activite: boolean;
+  resume: {
+    prevues: number; livrees: number; echecs: number; restantes: number;
+    tauxReussitePct: number | null; ponctualitePct: number | null; chauffeursActifs: number;
+    km: number; heuresSup: number; controlesManquants: number;
+    tonnageT: number; tauxRemplissagePct: number | null; sousRemplis: number; surcharges: number; accidents: number;
+  };
+  chauffeurs: LigneRapportChauffeur[];
+  sousTraitants: Chargement[];
+  restantes: { expId: string; client: string; chauffeur: string }[];
+  incidents: IncidentRapport[];
+  ciblePct: number;
+  journeeNormaleH: number;
+}
+
+export interface ParamsRapport {
+  destinataires: string[];
+  personnalise: boolean;
+  heure: number;
+  journeeNormaleH: number;
+  ciblePct: number;
 }

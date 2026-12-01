@@ -5,7 +5,16 @@ import { MultiPhotoCapture } from "@/components/MultiPhotoCapture";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/cn";
 import { positionPrecise } from "@/lib/geo";
-import type { ControleVehiculeInput, EtatVehicule, NiveauCarburant, PleinInput } from "@/types/chauffeur";
+import { LIBELLES_PROPRETE, type ControleVehiculeInput, type EtatVehicule, type NiveauCarburant, type PleinInput, type Proprete } from "@/types/chauffeur";
+
+/** Nombre minimal de photos du camion (avant, arrière, côtés) : doit rester égal à CONTROLE_PHOTOS_ETAT_MIN du serveur. */
+const PHOTOS_ETAT_MIN = 2;
+
+const PROPRETES: { id: Proprete; classe: string }[] = [
+  { id: "propre", classe: "border-green-600 bg-green-50 text-green-900" },
+  { id: "correcte", classe: "border-amber-500 bg-amber-50 text-amber-900" },
+  { id: "sale", classe: "border-red-600 bg-red-50 text-red-900" },
+];
 
 const CARBURANTS: { id: NiveauCarburant; label: string }[] = [
   { id: "plein", label: "Plein" },
@@ -40,6 +49,8 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
   const [etat, setEtat] = useState<EtatVehicule>("ok");
   const [remarque, setRemarque] = useState("");
   const [photos, setPhotos] = useState<string[]>([]);
+  const [photosCompteur, setPhotosCompteur] = useState<string[]>([]);
+  const [proprete, setProprete] = useState<Proprete | null>(null);
   const [envoi, setEnvoi] = useState(false);
 
   const kmNum = nombre(km);
@@ -49,11 +60,13 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
     if (!isFinite(kmNum) || kmNum <= 0) { toast.error("Indiquez le kilométrage du compteur."); return; }
     if (!carburant) { toast.error("Indiquez le niveau de carburant."); return; }
     if (etat !== "ok" && remarque.trim().length < 5) { toast.error("Décrivez le dommage ou le problème."); return; }
-    if (photos.length < 1) { toast.error("Prenez au moins une photo du véhicule."); return; }
+    if (photosCompteur.length < 1) { toast.error("Photographiez le tableau de bord (compteur kilométrique)."); return; }
+    if (photos.length < PHOTOS_ETAT_MIN) { toast.error(`Prenez au moins ${PHOTOS_ETAT_MIN} photos du camion (avant, arrière, côtés).`); return; }
+    if (!proprete) { toast.error("Indiquez la propreté du camion."); return; }
     setEnvoi(true);
     let position: { lat: number; lon: number } | undefined;
     try { const p = await positionPrecise(6000, 200); position = { lat: p.lat, lon: p.lon }; } catch { /* facultatif */ }
-    const ok = await onValider({ type, km: Math.round(kmNum), carburant, etat, remarque: remarque.trim(), photos, position });
+    const ok = await onValider({ type, km: Math.round(kmNum), carburant, etat, remarque: remarque.trim(), photos, photosCompteur, proprete, position });
     if (!ok) setEnvoi(false);
   }
 
@@ -86,6 +99,14 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
             </p>
           )}
         </div>
+        <MultiPhotoCapture
+          label="Photo du tableau de bord"
+          hint="Compteur kilométrique bien lisible (contact mis). Elle prouve le kilométrage et l'heure."
+          values={photosCompteur}
+          onChange={setPhotosCompteur}
+          required
+          maxPhotos={2}
+        />
         <div>
           <span className="label">Niveau de carburant</span>
           <div className="mt-1 grid grid-cols-5 gap-1.5">
@@ -109,9 +130,19 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
             <textarea className="input mt-2 w-full" rows={2} value={remarque} onChange={(e) => setRemarque(e.target.value)} placeholder="Décrivez : où, quoi, depuis quand…" />
           )}
         </div>
+        <div>
+          <span className="label">Propreté du camion (cabine et benne)</span>
+          <div className="mt-1 grid grid-cols-3 gap-1.5">
+            {PROPRETES.map((p) => (
+              <button key={p.id} type="button" onClick={() => setProprete(p.id)} className={cn("rounded-ctl border py-2.5 text-sm font-medium", proprete === p.id ? p.classe : "border-slate-200 text-slate-600")}>
+                {LIBELLES_PROPRETE[p.id]}
+              </button>
+            ))}
+          </div>
+        </div>
         <MultiPhotoCapture
-          label="Photos du véhicule"
-          hint="Avant, arrière et les deux côtés. Zoomez sur les dommages s'il y en a."
+          label="Photos de l'état du camion"
+          hint={`Avant, arrière et les deux côtés (au moins ${PHOTOS_ETAT_MIN}). Montrez aussi la propreté. Zoomez sur les dommages s'il y en a.`}
           values={photos}
           onChange={setPhotos}
           required

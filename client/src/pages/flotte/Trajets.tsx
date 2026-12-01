@@ -294,7 +294,7 @@ function Fichier({ fileId, type }: { fileId: string; type: string }) {
       )}
       <div className="flex items-center gap-1 px-2 py-1 text-[11px] text-slate-500">
         {type === "signature" && <PenLine className="h-3 w-3" />}
-        {type === "signature" ? "Signature" : type === "echec_livraison" ? "Justificatif" : type === "reserve_livraison" ? "Réserve du client" : "Marchandise livrée"}
+        {type === "signature" ? "Signature" : type === "echec_livraison" ? "Justificatif" : type === "reserve_livraison" ? "Réserve du client" : type === "bl_signe" ? "BL signé par le client" : "Marchandise déchargée"}
       </div>
     </div>
   );

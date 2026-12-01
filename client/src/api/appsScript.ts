@@ -15,7 +15,13 @@
  */
 
 import type {
+  AccidentInput,
+  AccidentsReponse,
   AlerteFlotte,
+  ChargementInput,
+  ChargementsReponse,
+  ParamsRapport,
+  RapportQuotidien,
   ConfigGps,
   ControleVehicule,
   ControleVehiculeInput,
@@ -745,6 +751,10 @@ export const chauffeur = {
   plein: (acteurEmail: string, input: PleinInput & { clientId?: string }) =>
     apiPost<{ ok: true; doublon?: boolean }>("chauffeurPlein", { acteurEmail, ...input } as unknown as Record<string, ParamValue>),
   etatVehicule: (acteurEmail: string) => apiGet<EtatVehiculeChauffeur>("getEtatVehiculeChauffeur", { acteurEmail }),
+  chargement: (acteurEmail: string, input: ChargementInput & { clientId?: string; clientTs?: number }) =>
+    apiPost<{ ok: true; doublon?: boolean; tauxPct?: number | null }>("chauffeurChargement", { acteurEmail, ...input } as unknown as Record<string, ParamValue>),
+  accident: (acteurEmail: string, input: AccidentInput & { clientId?: string; clientTs?: number }) =>
+    apiPost<{ ok: true; doublon?: boolean }>("chauffeurAccident", { acteurEmail, ...input } as unknown as Record<string, ParamValue>),
   tournee: (acteurEmail: string) => apiGet<TourneeOptimale>("getTourneeOptimale", { acteurEmail }),
   lienSuivi: (acteurEmail: string, expId: string) => apiGet<LienSuivi>("getLienSuivi", { acteurEmail, expId }),
 };
@@ -767,7 +777,22 @@ export const flotteSuivi = {
   alertes: (acteurEmail: string) => apiGet<{ alertes: AlerteFlotte[] }>("getAlertesFlotte", { acteurEmail }),
   vehicules: (acteurEmail: string, dateDebut?: string, dateFin?: string) =>
     apiGet<{ dateDebut: string; dateFin: string; vehicules: VehiculeFlotte[] }>("getVehiculesFlotte", { acteurEmail, dateDebut, dateFin }),
-  majVehicule: (input: { acteurEmail: string; plaque: string; libelle?: string; intervalleKm?: number; dernierEntretienKm?: number; dernierEntretienDate?: string }) =>
+  chargements: (acteurEmail: string, dateDebut?: string, dateFin?: string) =>
+    apiGet<ChargementsReponse>("getChargements", { acteurEmail, dateDebut, dateFin }),
+  ajouterChargement: (input: {
+    acteurEmail: string; type: "interne" | "sous_traitant"; tonnage: number; date?: string; chauffeurId?: string; plaque?: string; transporteur?: string;
+    chauffeurNom?: string; capaciteT?: number; nbLivraisons?: number; remarque?: string; photoTicket?: string;
+  }) => apiPost<{ ok: true; id: string; tauxPct: number | null }>("flotteChargement", input as unknown as Record<string, ParamValue>),
+  supprimerChargement: (acteurEmail: string, id: string) => apiPost<{ ok: true }>("supprimerChargement", { acteurEmail, id }),
+  accidents: (acteurEmail: string, dateDebut?: string, dateFin?: string) =>
+    apiGet<AccidentsReponse>("getAccidents", { acteurEmail, dateDebut, dateFin }),
+  majAccident: (input: { acteurEmail: string; id: string; statut?: "ouvert" | "en_cours" | "clos"; note?: string }) => apiPost<{ ok: true }>("majAccident", input),
+  rapportQuotidien: (acteurEmail: string, date?: string) => apiGet<RapportQuotidien>("getRapportQuotidien", { acteurEmail, date }),
+  envoyerRapport: (acteurEmail: string, date?: string, moiSeulement?: boolean) =>
+    apiPost<{ ok: true; destinataires: number }>("envoyerRapportQuotidien", { acteurEmail, date, moiSeulement }),
+  paramsRapport: (acteurEmail: string) => apiGet<ParamsRapport>("getParamsRapport", { acteurEmail }),
+  majParamsRapport: (acteurEmail: string, destinataires: string) => apiPost<{ ok: true; destinataires: string[] }>("setParamsRapport", { acteurEmail, destinataires }),
+  majVehicule: (input: { acteurEmail: string; plaque: string; libelle?: string; intervalleKm?: number; dernierEntretienKm?: number; dernierEntretienDate?: string; capaciteT?: number }) =>
     apiPost<{ ok: true }>("updateVehiculeFlotte", input),
   controles: (acteurEmail: string, dateDebut?: string, dateFin?: string, plaque?: string) =>
     apiGet<{ controles: ControleVehicule[] }>("getControlesVehicules", { acteurEmail, dateDebut, dateFin, plaque }),

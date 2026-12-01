@@ -2,7 +2,7 @@ import type {
   ConformiteLivraison, EtatLivraison, Expedition, PrepareVeille, TypeMouvement, Utilisateur,
   ChauffeurFlotte, ClientLivraisonInterne, MotifRetard, MotifRetardFlotte, PhotoChargement,
 } from "@/types/domain";
-import type { AlerteFlotte, ControleVehicule, EtatVehicule, NiveauCarburant, StatutMission } from "@/types/chauffeur";
+import type { Accident, AlerteFlotte, Chargement, ControleVehicule, EtatVehicule, NiveauCarburant, Proprete, StatutMission } from "@/types/chauffeur";
 import type { NonConformite } from "@/api/appsScript";
 import { CLE_ETAT_DEMO } from "./mode";
 import {
@@ -58,13 +58,13 @@ export interface ExpD extends Expedition {
 
 export interface PleinD { chauffeurId: string; plaque: string; date: string; litres: number; montant: number; km: number }
 export interface JourneeD { debut: string | null; fin: string | null; kmReel: number | null }
-export interface VehiculeParam { libelle: string; intervalleKm: number | null; dernierEntretienKm: number | null; dernierEntretienDate: string | null; compteurKm: number }
+export interface VehiculeParam { libelle: string; intervalleKm: number | null; dernierEntretienKm: number | null; dernierEntretienDate: string | null; compteurKm: number; capaciteT: number | null }
 export interface GpsD { lat: number; lon: number; at: string; batterie: number; coupe: boolean }
 
 export interface AvisD { note: number; commentaire: string; at: string }
 
 export interface Etat {
-  v: 1;
+  v: 2;
   genereLe: number;
   jour: string;
   seq: number;
@@ -85,6 +85,10 @@ export interface Etat {
   photos: Record<string, PhotoChargement[]>;
   gps: Record<string, GpsD | null>;
   liensRevoques: string[];
+  chargements: Chargement[];
+  accidents: Accident[];
+  /** Destinataires du rapport quotidien (vide = responsable des chauffeurs, coordinateur, administrateur) */
+  rapportDest: string[];
 }
 
 const ZONES = [
@@ -515,6 +519,9 @@ export function construireEtat(now: number = Date.now()): Etat {
   gps["CH-05"] = { lat: 14.7005, lon: -17.1572, at: iso(ref - 19 * MIN), batterie: 63, coupe: true };
 
   const controles: ControleVehicule[] = [];
+  const chargements: Chargement[] = [];
+  const r2 = rng(20261202); // flux aléatoire séparé : ajouter ces données ne modifie pas le reste de la démo
+  const CAPACITES: Record<string, number> = { "CH-01": 10, "CH-02": 6, "CH-03": 3, "CH-04": 10, "CH-05": 8, "CH-06": 3 };
   const pleins: PleinD[] = [];
   const vehicules: Etat["vehicules"] = {};
   CHAUFFEURS.forEach((ch, i) => {
@@ -527,15 +534,31 @@ export function construireEtat(now: number = Date.now()): Etat {
       const parcouru = r.int(48, 118);
       const carb: NiveauCarburant[] = ["plein", "3/4", "1/2", "1/4"];
       const etat: EtatVehicule = r.chance(0.07) ? "dommage" : "ok";
+      const propre = (): Proprete => { const x = r2.next(); return x < 0.58 ? "propre" : x < 0.9 ? "correcte" : "sale"; };
+      const photosEtat = (cle: string) => Array.from({ length: r2.int(2, 4) }, (_, k) => `ETAT-${cle}-${k + 1}`);
       controles.push({
         id: `CTRL-${ch.id}-${d}-d`, chauffeur: ch.nom, plaque: ch.plaque, date: jourDe(jour), type: "depart", at: iso(jour + (7 + r.next()) * 3600000),
-        km, carburant: carb[r.int(0, 3)], etat, remarque: etat === "dommage" ? "Rayure sur l'aile avant droite" : "", fichiers: [`CTRL-${ch.id}-${d}-d-1`], lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
+        km, carburant: carb[r.int(0, 3)], etat, remarque: etat === "dommage" ? "Rayure sur l'aile avant droite" : "", fichiers: photosEtat(`${ch.id}-${d}-d`), fichiersCompteur: [`CPT-${ch.id}-${d}-d`],
+        proprete: d === 0 ? "correcte" : propre(), lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
       });
       km += parcouru;
       if (d > 0) {
+        // Hier : un chauffeur a fini tard (heures supplémentaires) ; un camion est rentré sale
+        const heureRetour = d === 1 && ch.id === "CH-02" ? 19.6 : d === 1 && ch.id === "CH-01" ? 18.4 : 16 + r.next();
         controles.push({
-          id: `CTRL-${ch.id}-${d}-r`, chauffeur: ch.nom, plaque: ch.plaque, date: jourDe(jour), type: "retour", at: iso(jour + (16 + r.next()) * 3600000),
-          km, carburant: carb[r.int(1, 3)], etat: "ok", remarque: "", fichiers: [], lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
+          id: `CTRL-${ch.id}-${d}-r`, chauffeur: ch.nom, plaque: ch.plaque, date: jourDe(jour), type: "retour", at: iso(jour + heureRetour * 3600000),
+          km, carburant: carb[r.int(1, 3)], etat: "ok", remarque: "", fichiers: photosEtat(`${ch.id}-${d}-r`), fichiersCompteur: [`CPT-${ch.id}-${d}-r`],
+          proprete: d === 1 && ch.id === "CH-04" ? "sale" : propre(), lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
+        });
+      }
+      // Tonnage déclaré avant la tournée (camions pleins en général, quelques camions sous-remplis)
+      {
+        const cap = CAPACITES[ch.id];
+        const taux = d === 0 && ch.id === "CH-02" ? 0.52 : d === 0 && ch.id === "CH-04" ? 0.97 : d === 3 && ch.id === "CH-05" ? 1.06 : r2.chance(0.2) ? 0.4 + r2.next() * 0.3 : 0.74 + r2.next() * 0.26;
+        const t = Math.round(cap * taux * 10) / 10;
+        chargements.push({
+          id: `CHG-${ch.id}-${d}`, date: jourDe(jour), at: iso(jour + (7.3 + r2.next() * 0.5) * 3600000), type: "interne", chauffeur: ch.nom, plaque: ch.plaque, transporteur: "DMC",
+          capaciteT: cap, tonnageT: t, tauxPct: Math.round((t / cap) * 1000) / 10, nbLivraisons: r2.int(2, 4), remarque: "", fichier: r2.chance(0.4) ? `TKT-${ch.id}-${d}` : "", par: ch.nom,
         });
       }
       if (r.chance(0.2) || (d === 0 && ch.id === "CH-02")) {
@@ -549,8 +572,47 @@ export function construireEtat(now: number = Date.now()): Etat {
       dernierEntretienKm: ch.id === "CH-02" ? km - 4720 : ch.id === "CH-04" ? km - 5230 : km - 1200 - i * 410,
       dernierEntretienDate: jourDe(minuit - (20 + i * 17) * J),
       compteurKm: km,
+      capaciteT: CAPACITES[ch.id],
     };
   });
+
+  // Camions sous-traitants (saisis par le responsable des chauffeurs)
+  const SOUS_TRAITANTS = [
+    { transporteur: "Transports Sahel Logistique", plaque: "DK-8312-TS", cap: 20, chauffeur: "Ibrahima Ba" },
+    { transporteur: "Baol Cargo Express", plaque: "TH-5521-BC", cap: 12, chauffeur: "Moussa Gueye" },
+    { transporteur: "Casamance Fret", plaque: "ZG-1840-CF", cap: 25, chauffeur: "Landing Sané" },
+  ];
+  for (let d = 11; d >= 0; d--) {
+    if (d % 7 === 6) continue;
+    const nb = d === 0 ? 2 : r2.chance(0.55) ? 1 : 0;
+    for (let k = 0; k < nb; k++) {
+      const st = SOUS_TRAITANTS[d === 0 ? k : r2.int(0, 2)];
+      const taux = d === 0 ? (k === 0 ? 0.86 : 0.54) : 0.45 + r2.next() * 0.55;
+      const t = Math.round(st.cap * taux * 10) / 10;
+      chargements.push({
+        id: `CHG-ST-${d}-${k}`, date: jourDe(minuit - d * J), at: iso(minuit - d * J + (8 + k + r2.next()) * 3600000), type: "sous_traitant", chauffeur: st.chauffeur, plaque: st.plaque,
+        transporteur: st.transporteur, capaciteT: st.cap, tonnageT: t, tauxPct: Math.round((t / st.cap) * 1000) / 10, nbLivraisons: r2.int(1, 3), remarque: "", fichier: "", par: "Mamadou Diallo",
+      });
+    }
+  }
+  chargements.sort((a, b) => b.at.localeCompare(a.at));
+
+  // Accidents : un ancien clos, un récent à suivre
+  const accidents: Accident[] = [
+    {
+      id: "ACC-0002", at: iso(minuit - J + 10.4 * 3600000), date: jourDe(minuit - J), chauffeur: "Ibou Sy", plaque: "DK-9042-GH", gravite: "materiel",
+      description: "Choc à l'arrière avec un taxi au rond-point de Diamniadio. Pare-chocs enfoncé, feu arrière cassé. Pas de blessé.", blesses: false, tiers: true,
+      tiersInfo: "Taxi DK-3344-TX, M. Sarr, 77 555 90 12, assurance Sunu", police: true, roulant: true, lat: 14.7261, lon: -17.1801, precisionM: 9, sourcePosition: "appareil",
+      adresse: "Rond-point de Diamniadio, Route nationale 1, Diamniadio", fichiers: ["ACC-0002-1", "ACC-0002-2", "ACC-0002-3"], livraisonsEnCours: "Keur Massar Matériaux",
+      statut: "en_cours", suite: "10:52 " + jourDe(minuit - J) + " — Mamadou Diallo : constat à l'amiable signé, envoyé à l'assurance. Garage à prévenir.",
+    },
+    {
+      id: "ACC-0001", at: iso(minuit - 9 * J + 14.2 * 3600000), date: jourDe(minuit - 9 * J), chauffeur: "Omar Ndoye", plaque: "DK-6617-IJ", gravite: "leger",
+      description: "Rétroviseur droit arraché en manœuvrant dans une rue étroite à Rufisque. Aucun tiers.", blesses: false, tiers: false, tiersInfo: "", police: false, roulant: true,
+      lat: 14.7157, lon: -17.2733, precisionM: 14, sourcePosition: "appareil", adresse: "Rue Faidherbe, Rufisque", fichiers: ["ACC-0001-1", "ACC-0001-2"], livraisonsEnCours: "",
+      statut: "clos", suite: "15:30 " + jourDe(minuit - 9 * J) + " — Mamadou Diallo : rétroviseur remplacé au garage (coût 45 000 FCFA).",
+    },
+  ];
   vehicules["DK-9042-GH"].dernierEntretienKm = vehicules["DK-9042-GH"].compteurKm - 5260; // entretien dépassé
 
   // ─── Alertes récentes ──────────────────────────────────────────────────────────────
@@ -574,10 +636,10 @@ export function construireEtat(now: number = Date.now()): Etat {
   });
 
   return {
-    v: 1, genereLe: now, jour: jourDe(now), seq,
+    v: 2, genereLe: now, jour: jourDe(now), seq,
     utilisateurs, chauffeurs: CHAUFFEURS.map(({ prenom: _p, libelleVehicule: _l, ...c }) => c), clients: clientsReferentiel(),
     motifsFlotte: MOTIFS_FLOTTE.slice(), motifs: MOTIFS_RETARD.slice(), pointsClients, vehicules, exps, ncs, journees, controles, pleins,
-    avis, alertes, photos: {}, gps, liensRevoques: [],
+    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, rapportDest: [],
   };
 }
 
@@ -592,7 +654,7 @@ export function etat(): Etat {
     if (brut) {
       const e = JSON.parse(brut) as Etat;
       // Les dates de la démo sont relatives à aujourd'hui : un autre jour (ou 12 h plus tard), on repart à neuf
-      if (e.v === 1 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
+      if (e.v === 2 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
         enMemoire = e;
         return e;
       }
