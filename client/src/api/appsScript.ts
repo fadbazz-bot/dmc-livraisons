@@ -108,7 +108,7 @@ function buildUrl(action: string, rawParams: Record<string, ParamValue> = {}): s
   return url.toString();
 }
 
-async function parseResponse<T>(action: string, res: Response): Promise<T> {
+async function parseResponse<T>(action: string, res: Response, jetonEnvoye?: string): Promise<T> {
   // Apps Script peut répondre du HTML quand il y a une erreur d'autorisation.
   // On lit en texte puis on essaie JSON pour donner un message clair.
   const text = await res.text();
@@ -120,8 +120,10 @@ async function parseResponse<T>(action: string, res: Response): Promise<T> {
   }
   if (typeof data === "object" && data !== null && "error" in data && (data as { error: string }).error) {
     const message = (data as { error: string }).error;
-    if (message.startsWith("SESSION_EXPIREE") && !ACTIONS_SANS_JETON.has(action)) {
-      window.dispatchEvent(new CustomEvent(EVENT_SESSION_EXPIREE));
+    // On ne déconnecte que si la requête refusée portait le jeton ACTUEL : une réponse tardive d'un appel parti
+    // avant la (re)connexion ne doit pas fermer la nouvelle session.
+    if (message.startsWith("SESSION_EXPIREE") && !ACTIONS_SANS_JETON.has(action) && jetonEnvoye === jetonSession()) {
+      window.dispatchEvent(new CustomEvent(EVENT_SESSION_EXPIREE, { detail: message }));
     }
     throw new ApiError(action, message);
   }
@@ -129,14 +131,16 @@ async function parseResponse<T>(action: string, res: Response): Promise<T> {
 }
 
 async function apiGet<T>(action: string, params: Record<string, ParamValue> = {}): Promise<T> {
+  const jeton = ACTIONS_SANS_JETON.has(action) ? undefined : jetonSession();
   const res = await fetch(buildUrl(action, params), {
     method: "GET",
     redirect: "follow",
   });
-  return parseResponse<T>(action, res);
+  return parseResponse<T>(action, res, jeton);
 }
 
 async function apiPost<T>(action: string, payload: Record<string, ParamValue> = {}): Promise<T> {
+  const jeton = ACTIONS_SANS_JETON.has(action) ? undefined : jetonSession();
   const res = await fetch(APPS_SCRIPT_URL, {
     method: "POST",
     redirect: "follow",
@@ -144,7 +148,7 @@ async function apiPost<T>(action: string, payload: Record<string, ParamValue> = 
     headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify({ action, ...ajouterJeton(action, payload) }),
   });
-  return parseResponse<T>(action, res);
+  return parseResponse<T>(action, res, jeton);
 }
 
 /**

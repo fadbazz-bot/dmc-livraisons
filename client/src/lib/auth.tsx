@@ -53,6 +53,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const session = await api.auth.googleLogin(credential);
+      // Enregistré AVANT l'affichage de l'écran suivant : ses premiers appels doivent déjà porter le jeton
+      writePersistedSession(session);
       setUser(session);
       return session;
     } catch (e) {
@@ -69,6 +71,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setError(null);
     try {
       const session = await api.auth.pinLogin(site, pin);
+      writePersistedSession(session);
       setUser(session);
       return session;
     } catch (e) {
@@ -81,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(() => {
+    writePersistedSession(null);
     setUser(null);
     setError(null);
     // Désinscrit l'auto-select Google Sign-In si actif
@@ -89,9 +93,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Session expirée ou sans jeton (ex. connexion ouverte avant la mise en place des sessions sécurisées)
   useEffect(() => {
-    const surExpiration = () => {
+    const surExpiration = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      const raison = /\(([^)]+)\)\s*$/.exec(detail ?? "")?.[1];
+      writePersistedSession(null);
       setUser(null);
-      setError("Votre session a expiré. Reconnectez-vous.");
+      setError(`Votre session a expiré. Reconnectez-vous.${raison ? ` (${raison})` : ""}`);
       window.google?.accounts.id.disableAutoSelect();
     };
     window.addEventListener(EVENT_SESSION_EXPIREE, surExpiration);

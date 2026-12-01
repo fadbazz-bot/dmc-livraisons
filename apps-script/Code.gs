@@ -7269,14 +7269,49 @@ function avecJeton_(res) {
   return res;
 }
 
-/** Contrôle d'accès de chaque appel. Impose l'identité (acteurEmail / acteurNom) à partir du jeton. */
+/** Raison lisible d'un jeton refusé (pour le journal et le message affiché à l'utilisateur). */
+function sessionRaison_(token) {
+  const t = String(token || "");
+  if (!t) return "jeton absent";
+  const i = t.indexOf(".");
+  if (i < 1) return "jeton mal formé";
+  const b64 = t.substring(0, i), sig = t.substring(i + 1);
+  if (sig !== sessionSigner_(b64)) return "signature invalide";
+  try {
+    const p = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(b64)).getDataAsString());
+    return p && p.x > Date.now() ? "jeton valide" : "jeton expiré";
+  } catch (e) { return "jeton illisible"; }
+}
+function sessionJournaliser_(raison, action, params, role) {
+  try {
+    const cache = CacheService.getScriptCache(), cle = "sr_" + raison + "_" + String(params.acteurEmail || "").toLowerCase();
+    if (cache.get(cle)) return;                       // une ligne par raison et par personne et par minute
+    cache.put(cle, "1", 60);
+    chauffeurFeuille_("SESSIONS_REFUS", ["Ts", "Raison", "Action", "ActeurEmailDeclare", "Role", "LongueurJeton"])
+      .appendRow([now(), raison, action, String(params.acteurEmail || ""), role || "", String(params.token || "").length]);
+  } catch (e) { console.error("journal sessions : " + e.message); }
+}
+
+/**
+ * Contrôle d'accès de chaque appel. Impose l'identité (acteurEmail / acteurNom) à partir du jeton.
+ * Mode (propriété de script SESSIONS) : « strict » = jeton obligatoire ; « off » = aucun contrôle ;
+ * tout autre cas (défaut actuel) = « souple » : un jeton valide impose l'identité, un jeton refusé est journalisé
+ * (feuille SESSIONS_REFUS) mais l'appel n'est pas bloqué.
+ */
 function authentifierRequete_(action, params) {
   if (ACTIONS_PUBLIQUES.indexOf(action) !== -1) return null;
-  if (PropertiesService.getScriptProperties().getProperty("SESSIONS") === "off") return null;
+  const mode = String(PropertiesService.getScriptProperties().getProperty("SESSIONS") || "souple").toLowerCase();
+  if (mode === "off") return null;
+  const strict = mode === "strict";
+  const refuser = function(raison, role) {
+    sessionJournaliser_(raison, action, params, role);
+    if (strict) throw new Error("SESSION_EXPIREE : session expirée ou absente, reconnectez-vous (" + raison + ")");
+    return null;
+  };
   const p = sessionLire_(params.token);
-  if (!p) throw new Error("SESSION_EXPIREE : session expirée ou absente, reconnectez-vous");
+  if (!p) return refuser(sessionRaison_(params.token));
   const u = sessionUtilisateur_(p.e);
-  if (!u.actif) throw new Error("SESSION_EXPIREE : compte désactivé");
+  if (!u.actif) return refuser("compte introuvable ou désactivé", u.role);
   const autorises = ACTIONS_ROLES[action] || (/^admin[A-Z]/.test(action) ? ["admin"] : null);
   if (autorises && autorises.indexOf(u.role) === -1) throw new Error("Action réservée : " + autorises.join(" / "));
   params.acteurEmail = p.e;
