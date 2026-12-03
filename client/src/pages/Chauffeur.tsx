@@ -15,6 +15,7 @@ import { ScanQr, lireQrBon } from "@/components/ScanQr";
 import { ModaleControleVehicule, ModalePlein } from "@/components/chauffeur/ModalesVehicule";
 import { ModaleAccident, ModaleChargement } from "@/components/chauffeur/ModalesTerrain";
 import { TourneeCard } from "@/components/chauffeur/TourneeCard";
+import { RetoursChauffeur } from "@/components/chauffeur/RetoursChauffeur";
 import { distanceM, formatDistance, positionPrecise } from "@/lib/geo";
 import { demoActif } from "@/demo/mode";
 import { ajouterFile, effacerRefus, estErreurReseau, lireFile, lireRefus, viderFile, type Refus } from "@/lib/chauffeurQueue";
@@ -363,6 +364,8 @@ export default function ChauffeurPage() {
         </button>
         {journeeActive && missions.filter((m) => ["a_recuperer", "recupere"].includes(statutDe.get(m.expId) ?? m.statut)).length >= 2 && <TourneeCard email={email} />}
 
+        {data?.retours && data.retours.length > 0 && <RetoursChauffeur email={email} retours={data.retours} />}
+
         {isLoading && <p className="py-8 text-center text-sm text-slate-500">Chargement…</p>}
         {data && missions.length === 0 && (
           <div className="card p-8 text-center text-sm text-slate-500">Aucune livraison ne vous est attribuée pour aujourd'hui.</div>
@@ -511,6 +514,7 @@ function CarteMission(props: {
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="truncate text-base font-semibold text-slate-900">{m.client}</h3>
+            {m.rang && statut !== "livre" && statut !== "echec" && <span className="rounded-full bg-brand-700 px-2 py-0.5 text-xs font-semibold text-white" title="Ordre de visite conseillé">N° {m.rang}</span>}
             {m.urgent && <span className="badge-danger">Urgent</span>}
             {statut === "livre" && <span className="badge-success">Livré {heure(m.tLivre)}</span>}
             {statut === "echec" && <span className="badge-danger">Non livré</span>}

@@ -25,6 +25,9 @@ import {
   MessageSquare,
   Gauge,
   Wallet,
+  Sparkles,
+  Wrench,
+  Undo2,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/lib/auth";
@@ -53,6 +56,9 @@ const SECTIONS: FlotteSection[] = [
   { to: "/flotte/rendez-vous",       label: "Rendez-vous",    icon: CalendarCheck,  description: "Créneaux choisis par les clients" },
   { to: "/flotte/reclamations",      label: "Réclamations",   icon: Megaphone,      description: "Problèmes signalés par les clients" },
   { to: "/flotte/messages",          label: "Messages",       icon: MessageSquare,  description: "SMS / WhatsApp aux clients" },
+  { to: "/flotte/planification",     label: "Tournées",       icon: Sparkles,       description: "Planification automatique, charge" },
+  { to: "/flotte/atelier",           label: "Atelier",        icon: Wrench,         description: "Véhicules immobilisés" },
+  { to: "/flotte/retours",           label: "Retours",        icon: Undo2,          description: "Reprises et échanges" },
   { to: "/flotte/pilotage",          label: "Pilotage",       icon: Gauge,          description: "Tableau de bord direction et coûts" },
   { to: "/flotte/depenses",          label: "Dépenses",       icon: Wallet,         description: "Salaires, assurance, sous-traitance" },
   { to: "/flotte/carburant",         label: "Carburant",      icon: Fuel,           description: "Pleins suspects" },

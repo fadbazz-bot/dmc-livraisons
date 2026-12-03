@@ -11,6 +11,8 @@ export interface PointClient {
 }
 
 export interface MissionChauffeur {
+  /** Ordre de visite conseillé par la planification automatique (1 = premier) */
+  rang?: number | null;
   expId: string;
   numCmd: string;
   client: string;
@@ -46,6 +48,7 @@ export interface MissionsChauffeurReponse {
   journee: JourneeChauffeur | null;
   gps: { dernierPointAt: string; ageMin: number; precisionM: number | null; batterie: number | null } | null;
   missions: MissionChauffeur[];
+  retours?: RetourMarchandise[];
   params: { rayonDefautM: number; photosMin: number; photosMax: number; silenceMin: number; blObligatoire?: boolean };
 }
 
@@ -156,7 +159,7 @@ export interface ConfigGps {
 export type TypeAlerte =
   | "GPS_COUPE" | "ARRET_PROLONGE" | "TRAJET_LONG" | "HORS_ZONE" | "BATTERIE" | "JOURNEE_NON_DEMARREE"
   | "VEHICULE" | "ENTRETIEN" | "RESERVE" | "AVIS_NEGATIF" | "KM_INCOHERENT"
-  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART" | "DOCUMENT" | "CARBURANT" | "CHECKLIST" | "RDV" | "RECLAMATION";
+  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART" | "DOCUMENT" | "CARBURANT" | "CHECKLIST" | "RDV" | "RECLAMATION" | "ATELIER" | "RETOUR";
 
 export interface AlerteFlotte {
   at: string;
@@ -818,3 +821,39 @@ export interface PilotageReponse {
   comparaison: { parTonne: ComparaisonCout | null; parLivraison: ComparaisonCout | null; notes: string[] };
   genereLe: string;
 }
+
+// ─── Lot 4 : opérations (tournées, prévision, atelier, retours) ───────────────────────────
+
+export interface StopTournee { rang: number; expId: string; client: string; numCmd: string; creneau: string; urgent: boolean; localise: boolean; nouveau: boolean; chauffeurActuel: string; kmDepuisPrecedent: number | null }
+export interface TourneePlanifiee { chauffeurId: string; nom: string; plaque: string; existantes: number; nouvelles: number; kmEstime: number; stops: StopTournee[] }
+export interface PlanificationAuto {
+  date: string;
+  reaffecter: boolean;
+  erreur: string;
+  tournees: TourneePlanifiee[];
+  aPlanifier: number;
+  deja: number;
+  depot: { lat: number; lon: number; source: "reglage" | "historique" | "defaut" };
+  avertissements: string[];
+  gain: { kmActuel: number; kmPropose: number } | null;
+  kmTotal: number;
+  coefRoute: number;
+}
+export interface JourCharge { date: string; prevues: number; nonAttribuees: number; avecRdv: number; chauffeursDispo: number; capacite: number; ratioPct: number; statut: "ok" | "tendu" | "surcharge" | "vide"; surplus: number; libre: number }
+export interface PrevisionCharge { jours: JourCharge[]; capaciteParChauffeur: number; capaciteSource: "historique" | "defaut"; recommandations: string[]; sansDate: number; vehiculesAtelier: number }
+
+export type TypeIntervention = "entretien" | "reparation" | "pneus" | "controle_technique" | "accident" | "autre";
+export interface InterventionAtelier {
+  id: string; plaque: string; type: TypeIntervention; typeLabel: string; description: string; entree: string; sortiePrevue: string | null; sortie: string | null;
+  statut: "en_cours" | "termine" | "annule"; atelier: string; coutEstime: number | null; coutReel: number | null; km: number | null; par: string; enRetard: boolean; joursImmobilise: number | null;
+}
+export interface AtelierReponse { ouvertes: InterventionAtelier[]; terminees: InterventionAtelier[]; types: Record<TypeIntervention, string>; plaques: string[]; resume: { enCours: number; enRetard: number; coutMois: number } }
+export interface InterventionInput { acteurEmail: string; id?: string; plaque: string; type: TypeIntervention; description: string; entree: string; sortiePrevue?: string; atelier?: string; coutEstime?: number }
+
+export type StatutRetour = "a_planifier" | "planifie" | "recupere" | "termine" | "annule";
+export interface RetourMarchandise {
+  id: string; expId: string; client: string; numCmd: string; type: string; typeLabel: string; motif: string; motifLabel: string; description: string; statut: StatutRetour; statutLabel: string;
+  datePrevue: string | null; chauffeurId: string; chauffeur: string; origine: string; reclamationId: string; par: string; at: string | null; tRecupere: string | null; fichier: string; noteFin: string; telephone: string;
+}
+export interface RetoursReponse { retours: RetourMarchandise[]; ouverts: number; types: Record<string, string>; motifs: Record<string, string>; statuts: Record<StatutRetour, string>; chauffeurs: { id: string; nom: string }[] }
+export interface RetourInput { acteurEmail: string; type: string; motif: string; description: string; expId?: string; client?: string; reclamationId?: string }

@@ -18,7 +18,13 @@ import type {
   AccidentInput,
   AccidentsReponse,
   AnomaliesCarburantReponse,
+  AtelierReponse,
   DepenseInput,
+  InterventionInput,
+  PlanificationAuto,
+  PrevisionCharge,
+  RetourInput,
+  RetoursReponse,
   DepensesReponse,
   MessageClient,
   PilotageReponse,
@@ -757,6 +763,7 @@ export const CHAUFFEUR_EXTERNE: ChauffeurFlotte = {
 
 export const chauffeur = {
   missions: (acteurEmail: string) => apiGet<MissionsChauffeurReponse>("getMissionsChauffeur", { acteurEmail }),
+  retourFait: (acteurEmail: string, id: string, photo?: string, commentaire?: string) => apiPost<{ ok: true }>("chauffeurRetourFait", { acteurEmail, id, photo, commentaire }),
   journee: (acteurEmail: string, action: "start" | "stop", position?: { lat: number; lon: number }) =>
     apiPost<{ ok: true; journee: JourneeChauffeur }>("chauffeurJournee", { acteurEmail, sens: action, position }),
   /** Envoie une étape (récupéré / arrivé / livré / non livré). `payload` contient l'action, la position, les photos… */
@@ -815,6 +822,16 @@ export const flotteSuivi = {
     apiPost<{ ok: true; destinataires: number }>("envoyerRapportQuotidien", { acteurEmail, date, moiSeulement }),
   paramsRapport: (acteurEmail: string) => apiGet<ParamsRapport>("getParamsRapport", { acteurEmail }),
   majParamsRapport: (acteurEmail: string, destinataires: string) => apiPost<{ ok: true; destinataires: string[] }>("setParamsRapport", { acteurEmail, destinataires }),
+  atelier: (acteurEmail: string) => apiGet<AtelierReponse>("getAtelier", { acteurEmail }),
+  majIntervention: (input: InterventionInput) => apiPost<{ ok: true; id: string }>("majIntervention", input as unknown as Record<string, ParamValue>),
+  cloreIntervention: (input: { acteurEmail: string; id: string; sortie?: string; coutReel?: number; km?: number; creerDepense?: boolean; annuler?: boolean }) => apiPost<{ ok: true; depenseCreee?: boolean }>("cloreIntervention", input),
+  prevision: (acteurEmail: string, jours = 14) => apiGet<PrevisionCharge>("getPrevisionCharge", { acteurEmail, jours }),
+  planification: (acteurEmail: string, date: string, reaffecter: boolean) => apiGet<PlanificationAuto>("getPlanificationAuto", { acteurEmail, date, reaffecter }),
+  appliquerPlanification: (acteurEmail: string, date: string, reaffecter: boolean) => apiPost<{ ok: true; affectees: number; tournees: number }>("appliquerPlanification", { acteurEmail, date, reaffecter }),
+  retours: (acteurEmail: string) => apiGet<RetoursReponse>("getRetours", { acteurEmail }),
+  creerRetour: (input: RetourInput) => apiPost<{ ok: true; id: string }>("creerRetour", input as unknown as Record<string, ParamValue>),
+  planifierRetour: (acteurEmail: string, id: string, chauffeurId: string, date: string) => apiPost<{ ok: true }>("planifierRetour", { acteurEmail, id, chauffeurId, date }),
+  statutRetour: (acteurEmail: string, id: string, statut: "termine" | "annule", note?: string) => apiPost<{ ok: true }>("majStatutRetour", { acteurEmail, id, statut, note }),
   pilotage: (acteurEmail: string, dateDebut: string, dateFin: string) => apiGet<PilotageReponse>("getPilotage", { acteurEmail, dateDebut, dateFin }),
   depenses: (acteurEmail: string) => apiGet<DepensesReponse>("getDepensesFlotte", { acteurEmail }),
   majDepense: (input: DepenseInput) => apiPost<{ ok: true; id: string }>("majDepenseFlotte", input as unknown as Record<string, ParamValue>),

@@ -372,6 +372,17 @@ function handleRequest(e) {
       "envoyerRapportQuotidien":() => envoyerRapportQuotidien(params),
       "getParamsRapport":       () => getParamsRapport(params),
       "setParamsRapport":       () => setParamsRapport(params),
+      "getAtelier":             () => getAtelier(params),
+      "majIntervention":        () => majIntervention(params),
+      "cloreIntervention":      () => cloreIntervention(params),
+      "getPrevisionCharge":     () => getPrevisionCharge(params),
+      "getPlanificationAuto":   () => getPlanificationAuto(params),
+      "appliquerPlanification": () => appliquerPlanification(params),
+      "getRetours":             () => getRetours(params),
+      "creerRetour":            () => creerRetour(params),
+      "planifierRetour":        () => planifierRetour(params),
+      "majStatutRetour":        () => majStatutRetour(params),
+      "chauffeurRetourFait":    () => chauffeurRetourFait(params),
       "getPilotage":            () => getPilotage(params),
       "getDepensesFlotte":      () => getDepensesFlotte(params),
       "majDepenseFlotte":       () => majDepenseFlotte(params),
@@ -6266,7 +6277,9 @@ function getMissionsChauffeur(params) {
     liste.push(chauffeurMissionVue_(e, cmd, s, m, clientInterneParNom_(cmd.NOM_CLIENT, clients)));
   });
   const ordre = { arrive: 0, recupere: 1, a_recuperer: 2, livre: 3, echec: 3 };
-  liste.sort(function(a, b) { return (ordre[a.statut] - ordre[b.statut]) || ((b.urgent ? 1 : 0) - (a.urgent ? 1 : 0)); });
+  const rangs = rangsTournee_(today, ch.ID);
+  liste.forEach(function(m) { m.rang = rangs[m.expId] || null; });
+  liste.sort(function(a, b) { return (ordre[a.statut] - ordre[b.statut]) || ((b.urgent ? 1 : 0) - (a.urgent ? 1 : 0)) || ((a.rang || 999) - (b.rang || 999)); });
   const jn = chauffeurJourneeDuJour_(ch.ID).ligne;
   const pos = gpsDernierePosition_(String(ch.CODE_GPS).toUpperCase());
   return {
@@ -6274,6 +6287,7 @@ function getMissionsChauffeur(params) {
     journee: journeeVue_(jn),
     gps: pos ? { dernierPointAt: new Date(pos.ts).toISOString(), ageMin: Math.round((Date.now() - pos.ts) / 60000), precisionM: pos.acc, batterie: pos.batt } : null,
     missions: liste,
+    retours: retoursChauffeur_(ch),
     params: { rayonDefautM: CONFIG.GPS_RAYON_DEFAUT_M, photosMin: CONFIG.LIVRAISON_PHOTOS_MIN, photosMax: CONFIG.LIVRAISON_PHOTOS_MAX, silenceMin: CONFIG.GPS_SILENCE_ALERTE_MIN, blObligatoire: !!CONFIG.LIVRAISON_BL_OBLIGATOIRE },
   };
 }
@@ -6692,7 +6706,7 @@ function destinatairesFlotte_() {
 
 const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
   VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
-  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣" };
+  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣", ATELIER: "🔧", RETOUR: "↩️" };
 
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {
@@ -7292,7 +7306,7 @@ function etatModuleChauffeur_() {
 function initialiserModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
-  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_(); notifSheet_(); rdvSheet_(); recSheet_(); depSheet_();
+  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_(); notifSheet_(); rdvSheet_(); recSheet_(); depSheet_(); atelierSheet_(); ordreSheet_(); retourSheet_();
   gpsCle_(); gpsClasseur_(); chauffeursCodes_();
   let maps = { ok: false, message: "" };
   try {
@@ -7760,6 +7774,11 @@ function supprimerDocumentFlotte(params) {
 /** Déclencheur quotidien : alerte (Chat + email) quand un document approche de son échéance ou est expiré (rappel chaque lundi). */
 function verifierEcheances() {
   const auj = dakarJour_(), lundi = new Date(Date.now()).getUTCDay() === 1;
+  try {
+    rows_(atelierSheet_(), COL_ATL).map(atelierVue_).filter(function(x) { return x.statut === "en_cours" && x.enRetard; }).forEach(function(x) {
+      alerteFlotte_("atl_retard_" + x.id + "_" + auj, "ATELIER", "Atelier : sortie en retard — " + x.plaque, x.plaque + " devait sortir de l'atelier le " + x.sortiePrevue.split("-").reverse().join("/") + " (" + x.typeLabel + (x.atelier ? ", " + x.atelier : "") + "). Mettez à jour la date ou clôturez l'intervention.", { page: "#/flotte/atelier", ttl: 21600 });
+    });
+  } catch (e) { console.error("atelier : " + e.message); }
   const noms = {}; chauffeursCodes_().forEach(function(c) { noms[c.ID] = c.NOM; });
   rows_(docSheet_(), COL_DOC).map(function(r) { return docVue_(r, noms); }).forEach(function(d) {
     if (d.jours === null) return;
@@ -8447,6 +8466,388 @@ function getPilotage(params) {
   ].filter(function(x) { return x.n > 0; });
   return { ok: true, debut: debut, fin: fin, debutPrec: debutPrec, finPrec: finPrec, jours: nbJ, actuel: pilotageMetriques_(D, debut, fin), precedent: pilotageMetriques_(D, debutPrec, finPrec),
     serie: serie, aTraiter: aTraiter, couts: it, sousTraitance: st, comparaison: comparaisonInterneSousTraitance_(it, st), genereLe: now() };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MODULE OPÉRATIONS — planification automatique des tournées, prévision de charge, atelier, retours et reprises
+// ═══════════════════════════════════════════════════════════════════════════════
+
+CONFIG.TOURNEE_CIBLE_PAR_CHAUFFEUR = 6;    // livraisons visées par camion pour décider combien de camions mobiliser
+CONFIG.TOURNEE_MAX_PAR_CHAUFFEUR   = 10;   // plafond de livraisons par camion et par jour
+CONFIG.CAPACITE_JOUR_DEFAUT        = 6;    // livraisons par chauffeur et par jour si l'historique est insuffisant
+CONFIG.COEF_ROUTE                  = 1.3;  // distance routière ≈ distance à vol d'oiseau × 1,3
+CONFIG.DEPOT_DEFAUT                = { lat: 14.7167, lon: -17.4677 };
+
+// ── Atelier / maintenance ──────────────────────────────────────────────────────
+
+const ATELIER_TYPES = { entretien: "Entretien (vidange, révision)", reparation: "Réparation", pneus: "Pneus", controle_technique: "Visite technique", accident: "Remise en état après accident", autre: "Autre intervention" };
+const ATELIER_DEP_CAT = { entretien: "entretien", reparation: "reparation", pneus: "pneus", controle_technique: "autre", accident: "reparation", autre: "autre" };
+const COL_ATL = { ID:1, PLAQUE:2, TYPE:3, DESCRIPTION:4, ENTREE:5, SORTIE_PREVUE:6, SORTIE:7, STATUT:8, ATELIER:9, COUT_ESTIME:10, COUT_REEL:11, KM:12, PAR:13, TS:14, DEP_ID:15 };
+const ATL_HEADERS = ["ID","Plaque","Type","Description","Entree","SortiePrevue","Sortie","Statut","Atelier","CoutEstime","CoutReel","Km","Par","Ts","DepenseId"];
+function atelierSheet_() { return chauffeurFeuille_("INTERVENTIONS_ATELIER", ATL_HEADERS, [2, 5, 6, 7]); }
+
+function atelierVue_(r) {
+  const prevue = toIsoDate_(r.SORTIE_PREVUE), auj = dakarJour_();
+  return { id: r.ID, plaque: String(r.PLAQUE || "").toUpperCase(), type: r.TYPE, typeLabel: ATELIER_TYPES[r.TYPE] || r.TYPE, description: r.DESCRIPTION || "", entree: toIsoDate_(r.ENTREE), sortiePrevue: prevue || null,
+    sortie: toIsoDate_(r.SORTIE) || null, statut: r.STATUT || "en_cours", atelier: r.ATELIER || "", coutEstime: r.COUT_ESTIME === "" ? null : Number(r.COUT_ESTIME), coutReel: r.COUT_REEL === "" ? null : Number(r.COUT_REEL),
+    km: r.KM === "" ? null : Number(r.KM), par: r.PAR || "", enRetard: (r.STATUT || "en_cours") === "en_cours" && !!prevue && prevue < auj,
+    joursImmobilise: (r.STATUT || "en_cours") === "en_cours" ? Math.max(0, joursEntre_(toIsoDate_(r.ENTREE), auj)) : (toIsoDate_(r.SORTIE) ? Math.max(0, joursEntre_(toIsoDate_(r.ENTREE), toIsoDate_(r.SORTIE))) : null) };
+}
+/** Plaques immobilisées à l'atelier le jour donné. */
+function plaquesEnAtelier_(jour) {
+  const out = {};
+  rows_(atelierSheet_(), COL_ATL).forEach(function(r) {
+    if ((r.STATUT || "en_cours") !== "en_cours") return;
+    const entree = toIsoDate_(r.ENTREE), prevue = toIsoDate_(r.SORTIE_PREVUE);
+    if (entree && entree > jour) return;
+    if (prevue && prevue < jour && prevue >= dakarJour_()) return;   // sortie prévue avant ce jour futur : disponible
+    out[String(r.PLAQUE).toUpperCase()] = r.ID;
+  });
+  return out;
+}
+function getAtelier(params) {
+  flotteAutorise_(params.acteurEmail);
+  const toutes = rows_(atelierSheet_(), COL_ATL).map(atelierVue_);
+  const ouvertes = toutes.filter(function(x) { return x.statut === "en_cours"; }).sort(function(a, b) { return String(a.sortiePrevue || "9999").localeCompare(String(b.sortiePrevue || "9999")); });
+  const faites = toutes.filter(function(x) { return x.statut !== "en_cours"; }).sort(function(a, b) { return String(b.sortie || b.entree).localeCompare(String(a.sortie || a.entree)); }).slice(0, 120);
+  const debut = dakarJour_().substring(0, 7) + "-01";
+  return { ok: true, ouvertes: ouvertes, terminees: faites, types: ATELIER_TYPES, plaques: plaquesFlotte_(),
+    resume: { enCours: ouvertes.length, enRetard: ouvertes.filter(function(x) { return x.enRetard; }).length,
+      coutMois: toutes.filter(function(x) { return x.statut === "termine" && x.sortie && x.sortie >= debut; }).reduce(function(a, x) { return a + (x.coutReel || 0); }, 0) } };
+}
+function majIntervention(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const plaque = String(params.plaque || "").trim().toUpperCase(), type = String(params.type || "");
+  if (!plaque) throw new Error("Choisissez le véhicule");
+  if (!ATELIER_TYPES[type]) throw new Error("Choisissez le type d'intervention");
+  const entree = String(params.entree || dakarJour_()), prevue = String(params.sortiePrevue || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(entree)) throw new Error("Date d'entrée invalide");
+  if (prevue && (!/^\d{4}-\d{2}-\d{2}$/.test(prevue) || prevue < entree)) throw new Error("La sortie prévue doit être après l'entrée");
+  const desc = String(params.description || "").trim();
+  if (desc.length < 3) throw new Error("Décrivez l'intervention (ex. vidange + freins avant)");
+  const num = function(x) { if (x === undefined || x === "" || x === null) return ""; const n = Number(String(x).replace(/\s/g, "").replace(",", ".")); if (!isFinite(n) || n < 0) throw new Error("Montant invalide"); return Math.round(n); };
+  const sh = atelierSheet_(), ex = params.id ? rows_(sh, COL_ATL).find(function(r) { return r.ID === params.id; }) : null;
+  if (params.id && !ex) throw new Error("Intervention introuvable");
+  if (ex && ex.STATUT !== "en_cours") throw new Error("Cette intervention est déjà terminée");
+  const ligne = [ex ? ex.ID : genId(), plaque, type, desc.substring(0, 300), entree, prevue, "", "en_cours", String(params.atelier || "").trim().substring(0, 80), num(params.coutEstime), "", "", u.NOM || u.EMAIL, now(), ""];
+  if (ex) sh.getRange(ex._row, 1, 1, ligne.length).setValues([ligne]); else sh.appendRow(ligne);
+  const row = ex ? ex._row : sh.getLastRow();
+  [[COL_ATL.PLAQUE, plaque], [COL_ATL.ENTREE, entree], [COL_ATL.SORTIE_PREVUE, prevue]].forEach(function(c) { sh.getRange(row, c[0]).setNumberFormat("@").setValue(c[1]); });
+  if (!ex) { try { alerteFlotte_("atl_" + ligne[0], "ATELIER", "Véhicule à l'atelier — " + plaque, plaque + " immobilisé : " + ATELIER_TYPES[type] + " (" + desc.substring(0, 120) + ")" + (prevue ? ", sortie prévue le " + prevue.split("-").reverse().join("/") : "") + ". Il ne sera plus proposé dans les tournées.", { page: "#/flotte/atelier", ttl: 21600 }); } catch (e) {} }
+  return { ok: true, id: ligne[0] };
+}
+function cloreIntervention(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const sh = atelierSheet_(), r = rows_(sh, COL_ATL).find(function(x) { return x.ID === params.id; });
+  if (!r) throw new Error("Intervention introuvable");
+  if ((r.STATUT || "en_cours") !== "en_cours") throw new Error("Cette intervention est déjà terminée");
+  if (params.annuler === true || params.annuler === "true") { sh.getRange(r._row, COL_ATL.STATUT).setValue("annule"); return { ok: true }; }
+  const sortie = String(params.sortie || dakarJour_());
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sortie) || sortie < toIsoDate_(r.ENTREE)) throw new Error("La date de sortie doit être après la date d'entrée");
+  const cout = params.coutReel === undefined || params.coutReel === "" ? "" : Math.round(Number(String(params.coutReel).replace(/\s/g, "").replace(",", ".")));
+  if (cout !== "" && (!isFinite(cout) || cout < 0)) throw new Error("Montant invalide");
+  const km = params.km === undefined || params.km === "" ? "" : Math.round(Number(params.km));
+  if (km !== "" && (!isFinite(km) || km <= 0)) throw new Error("Kilométrage invalide");
+  let depId = "";
+  if (cout !== "" && cout > 0 && params.creerDepense !== false && params.creerDepense !== "false") {
+    depId = majDepenseFlotte({ acteurEmail: u.EMAIL, cible: "vehicule", ref: r.PLAQUE, categorie: ATELIER_DEP_CAT[r.TYPE] || "autre", montant: cout, date: sortie, mensuel: false, note: "Atelier : " + String(r.DESCRIPTION).substring(0, 120) }).id;
+  }
+  sh.getRange(r._row, COL_ATL.SORTIE).setNumberFormat("@").setValue(sortie);
+  sh.getRange(r._row, COL_ATL.STATUT).setValue("termine");
+  sh.getRange(r._row, COL_ATL.COUT_REEL).setValue(cout);
+  sh.getRange(r._row, COL_ATL.KM).setValue(km);
+  sh.getRange(r._row, COL_ATL.DEP_ID).setValue(depId);
+  if (km !== "" && r.TYPE === "entretien") updateVehiculeFlotte({ acteurEmail: u.EMAIL, plaque: r.PLAQUE, dernierEntretienKm: km, dernierEntretienDate: sortie });
+  return { ok: true, depenseCreee: !!depId };
+}
+
+// ── Prévision de charge ────────────────────────────────────────────────────────
+
+function dispoChauffeursJour_(jour, enAtelier) {
+  return chauffeursCodes_().filter(actifChauffeur_).filter(function(c) { return c.PLAQUE && !enAtelier[String(c.PLAQUE).toUpperCase()]; });
+}
+function capaciteParChauffeur_() {
+  const dep = dakarJour_(Date.now() - 30 * 86400000), parJour = {};
+  rows_(misSheet_(), COL_MIS).forEach(function(m) {
+    if (m.STATUT !== "livre" || !m.T_LIVRE) return;
+    const j = toIsoDate_(new Date(m.T_LIVRE)); if (j < dep) return;
+    const k = m.CHAUFFEUR_ID + "|" + j; parJour[k] = (parJour[k] || 0) + 1;
+  });
+  const v = Object.keys(parJour).map(function(k) { return parJour[k]; });
+  if (v.length < 5) return { valeur: CONFIG.CAPACITE_JOUR_DEFAUT, source: "defaut" };
+  v.sort(function(a, b) { return a - b; });
+  const q = v[Math.floor(v.length * 0.75)];   // 75e percentile : une bonne journée réaliste, pas la moyenne molle
+  return { valeur: Math.max(1, q), source: "historique" };
+}
+function getPrevisionCharge(params) {
+  flotteAutorise_(params.acteurEmail);
+  const nbJ = Math.min(30, Math.max(3, Number(params.jours) || 14)), auj = dakarJour_();
+  const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) { return e.ID && e.MODE_LIVRAISON === "interne" && !e.ARCHIVED_AT; });
+  const rdv = rows_(rdvSheet_(), COL_RDV).filter(function(r) { return r.STATUT === "confirme"; }), rdvParExp = {}; rdv.forEach(function(r) { rdvParExp[r.EXP_ID] = r; });
+  const cap = capaciteParChauffeur_();
+  const jours = [];
+  for (let i = 0; i < nbJ; i++) {
+    const d = dakarJour_(Date.now() + i * 86400000);
+    if (new Date(d + "T12:00:00Z").getUTCDay() === 0) continue;
+    const delJ = exps.filter(function(e) { return toIsoDate_(e.DATE_LIVRAISON_PREVUE) === d; });
+    const dispo = dispoChauffeursJour_(d, plaquesEnAtelier_(d)), capacite = dispo.length * cap.valeur;
+    const prevues = delJ.length, ratio = capacite > 0 ? prevues / capacite : (prevues > 0 ? 9 : 0);
+    jours.push({ date: d, prevues: prevues, nonAttribuees: delJ.filter(function(e) { return !e.CHAUFFEUR_FLOTTE_ID; }).length, avecRdv: delJ.filter(function(e) { return !!rdvParExp[e.ID]; }).length,
+      chauffeursDispo: dispo.length, capacite: capacite, ratioPct: Math.round(ratio * 100), statut: ratio > 1 ? "surcharge" : ratio > 0.8 ? "tendu" : prevues === 0 ? "vide" : "ok",
+      surplus: Math.max(0, prevues - capacite), libre: Math.max(0, capacite - prevues) });
+  }
+  const sansDate = exps.filter(function(e) { return !toIsoDate_(e.DATE_LIVRAISON_PREVUE) && !e.CHAUFFEUR_FLOTTE_ID; }).length;
+  const reco = [];
+  jours.filter(function(j) { return j.statut === "surcharge"; }).forEach(function(j) { reco.push("Le " + j.date.split("-").reverse().join("/") + " : " + j.prevues + " livraisons pour une capacité de " + j.capacite + ". Prévoyez de sous-traiter ou de décaler " + j.surplus + " livraison(s)."); });
+  const creux = jours.filter(function(j) { return j.statut !== "surcharge" && j.libre >= Math.max(3, cap.valeur) && j.date > auj; });
+  if (creux.length && jours.some(function(j) { return j.statut === "surcharge" || j.statut === "tendu"; })) reco.push("Jours moins chargés où proposer des créneaux aux clients : " + creux.slice(0, 4).map(function(j) { return j.date.split("-").reverse().join("/") + " (" + j.libre + " places)"; }).join(", ") + ".");
+  const enAtl = rows_(atelierSheet_(), COL_ATL).filter(function(r) { return (r.STATUT || "en_cours") === "en_cours"; }).length;
+  return { ok: true, jours: jours, capaciteParChauffeur: cap.valeur, capaciteSource: cap.source, recommandations: reco, sansDate: sansDate, vehiculesAtelier: enAtl };
+}
+
+// ── Planification automatique des tournées ─────────────────────────────────────
+
+const COL_ORD = { DATE:1, EXP_ID:2, CHAUFFEUR_ID:3, RANG:4, TS:5 };
+const ORD_HEADERS = ["Date","ExpId","ChauffeurId","Rang","Ts"];
+function ordreSheet_() { return chauffeurFeuille_("TOURNEE_ORDRE", ORD_HEADERS, [1]); }
+function distKm_(a, b) { return gpsDistM_(a.lat, a.lon, b.lat, b.lon) / 1000 * CONFIG.COEF_ROUTE; }
+function depotEstime_() {
+  const p = PropertiesService.getScriptProperties(), la = parseFloat(p.getProperty("DEPOT_LAT")), lo = parseFloat(p.getProperty("DEPOT_LON"));
+  if (isFinite(la) && isFinite(lo)) return { lat: la, lon: lo, source: "reglage" };
+  const pts = rows_(misSheet_(), COL_MIS).filter(function(m) { return m.REC_LAT !== "" && m.REC_LON !== ""; }).slice(-200).map(function(m) { return { lat: Number(m.REC_LAT), lon: Number(m.REC_LON) }; }).filter(function(x) { return isFinite(x.lat) && isFinite(x.lon); });
+  if (pts.length >= 5) {
+    const med = function(a) { a = a.slice().sort(function(x, y) { return x - y; }); return a[Math.floor(a.length / 2)]; };
+    return { lat: med(pts.map(function(x) { return x.lat; })), lon: med(pts.map(function(x) { return x.lon; })), source: "historique" };
+  }
+  return { lat: CONFIG.DEPOT_DEFAUT.lat, lon: CONFIG.DEPOT_DEFAUT.lon, source: "defaut" };
+}
+/** Ordre de visite : rendez-vous du matin, puis sans contrainte, puis après-midi ; plus proche voisin depuis le dépôt dans chaque groupe. */
+function ordonnerStops_(stops, depot) {
+  const groupe = function(s) { return s.creneau === "matin" ? 0 : s.creneau === "apres_midi" ? 2 : 1; };
+  const sortie = []; let pos = depot;
+  [0, 1, 2].forEach(function(g) {
+    const reste = stops.filter(function(s) { return groupe(s) === g; });
+    while (reste.length) {
+      let bi = 0, bd = Infinity;
+      reste.forEach(function(s, i) { const d = s.point ? distKm_(pos, s.point) : 0; if (d < bd) { bd = d; bi = i; } });
+      const s = reste.splice(bi, 1)[0]; s.kmDepuisPrecedent = s.point ? Math.round(bd * 10) / 10 : null; sortie.push(s); if (s.point) pos = s.point;
+    }
+  });
+  // amélioration 2-opt (tournée fermée depuis et vers le dépôt) quand aucun rendez-vous n'impose d'ordre
+  if (sortie.length > 3 && sortie.every(function(s) { return s.point && !s.creneau; })) {
+    let meilleur = true, garde = 0;
+    while (meilleur && garde++ < 40) {
+      meilleur = false;
+      for (let i = 0; i < sortie.length - 1; i++) for (let j = i + 1; j < sortie.length; j++) {
+        const a = i === 0 ? depot : sortie[i - 1].point, b = sortie[i].point, c = sortie[j].point, d = j === sortie.length - 1 ? depot : sortie[j + 1].point;
+        if (distKm_(a, c) + distKm_(b, d) < distKm_(a, b) + distKm_(c, d) - 1e-9) { sortie.splice(i, j - i + 1, ...sortie.slice(i, j + 1).reverse()); meilleur = true; }
+      }
+    }
+    let pos2 = depot; sortie.forEach(function(s) { s.kmDepuisPrecedent = Math.round(distKm_(pos2, s.point) * 10) / 10; pos2 = s.point; });
+  }
+  return sortie;
+}
+function kmTournee_(stops, depot) {
+  let pos = depot, km = 0;
+  stops.forEach(function(s) { if (s.point) { km += distKm_(pos, s.point); pos = s.point; } });
+  return Math.round((km + distKm_(pos, depot)) * 10) / 10;
+}
+
+function planifier_(params, jour) {
+  const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) { return e.ID && e.MODE_LIVRAISON === "interne" && !e.ARCHIVED_AT && toIsoDate_(e.DATE_LIVRAISON_PREVUE) === jour; });
+  const miss = {}; rows_(misSheet_(), COL_MIS).forEach(function(m) { miss[m.EXP_ID] = m; });
+  const suivis = {}; sheetToObjects(getSheet("SUIVI_LIVRAISON_INTERNE"), COL_SUIVI_FLOTTE).forEach(function(s) { suivis[s.EXP_ID] = s; });
+  const cmds = getCmdsCache(), clients = rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE);
+  const rdv = {}; rows_(rdvSheet_(), COL_RDV).forEach(function(r) { if (r.STATUT === "confirme") rdv[r.EXP_ID] = r; });
+  const ouvert = function(e) { const m = miss[e.ID], s = suivis[e.ID]; return (!m || m.STATUT === "a_recuperer") && (!s || !s.ETAT || s.ETAT === "en_attente"); };
+  const reaff = params.reaffecter === true || params.reaffecter === "true";
+  const vue = function(e) { const cm = cmds[e.CMD_ID] || {}, cl = clientInterneParNom_(cm.NOM_CLIENT, clients), r = rdv[e.ID];
+    return { expId: e.ID, client: cm.NOM_CLIENT || "", numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", point: pointClient_(cl), creneau: r ? r.CRENEAU : "", urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE", chauffeurId: e.CHAUFFEUR_FLOTTE_ID || "" }; };
+  const aPlanifier = exps.filter(function(e) { return ouvert(e) && (reaff || !e.CHAUFFEUR_FLOTTE_ID); }).map(vue);
+  const figees = exps.filter(function(e) { return !aPlanifier.some(function(x) { return x.expId === e.ID; }) && e.CHAUFFEUR_FLOTTE_ID; }).map(vue);
+  const atelier = plaquesEnAtelier_(jour), tousChs = chauffeursCodes_().filter(actifChauffeur_), avert = [];
+  const docs = rows_(docSheet_(), COL_DOC).map(function(r) { return docVue_(r, {}); });
+  const dispo = tousChs.filter(function(c) {
+    const p = String(c.PLAQUE || "").toUpperCase();
+    if (!p) { avert.push(c.NOM + " n'a pas de véhicule attribué : non planifié."); return false; }
+    if (atelier[p]) { avert.push(c.NOM + " (" + p + ") : véhicule à l'atelier, non planifié."); return false; }
+    return true;
+  });
+  dispo.forEach(function(c) {
+    docs.forEach(function(d) { if (d.statut === "expire" && ((d.cible === "chauffeur" && d.ref === c.ID) || (d.cible === "vehicule" && d.ref === String(c.PLAQUE).toUpperCase()))) avert.push(c.NOM + " : " + d.typeLabel + " expiré(e) (" + (d.cible === "vehicule" ? c.PLAQUE : c.NOM) + "). À régulariser avant de rouler."); });
+  });
+  const depot = depotEstime_();
+  const charge = {}; dispo.forEach(function(c) { charge[c.ID] = { c: c, stops: [], fixes: figees.filter(function(x) { return x.chauffeurId === c.ID; }) }; });
+  const loc = aPlanifier.filter(function(s) { return s.point; }), sans = aPlanifier.filter(function(s) { return !s.point; });
+  const total = aPlanifier.length + figees.length;
+  const nbVoulus = Math.min(dispo.length, Math.max(1, Math.ceil(total / CONFIG.TOURNEE_CIBLE_PAR_CHAUFFEUR)));
+  // chauffeurs retenus : ceux qui ont déjà des livraisons figées, puis ceux dont la plaque est la plus proche des points
+  const retenus = dispo.filter(function(c) { return charge[c.ID].fixes.length; });
+  const autres = dispo.filter(function(c) { return !charge[c.ID].fixes.length; });
+  const ptsMoy = loc.length ? { lat: loc.reduce(function(a, s) { return a + s.point.lat; }, 0) / loc.length, lon: loc.reduce(function(a, s) { return a + s.point.lon; }, 0) / loc.length } : depot;
+  while (retenus.length < nbVoulus && autres.length) retenus.push(autres.shift());
+  const ids = retenus.map(function(c) { return c.ID; });
+  let erreur = "";
+  if (aPlanifier.length && !ids.length) erreur = "Aucun chauffeur disponible ce jour-là (véhicules à l'atelier ou sans véhicule).";
+  // centres : centroïde des livraisons figées, sinon points les plus éloignés les uns des autres (farthest-first)
+  const centres = {}, pris = [];
+  retenus.forEach(function(c) { const f = charge[c.ID].fixes.filter(function(x) { return x.point; }); if (f.length) centres[c.ID] = { lat: f.reduce(function(a, x) { return a + x.point.lat; }, 0) / f.length, lon: f.reduce(function(a, x) { return a + x.point.lon; }, 0) / f.length }; });
+  retenus.filter(function(c) { return !centres[c.ID]; }).forEach(function(c) {
+    let best = null, bd = -1;
+    loc.forEach(function(s) { if (pris.indexOf(s) !== -1) return; const ref = pris.length ? pris : [{ point: depot }]; const d = Math.min.apply(null, ref.map(function(x) { return distKm_(x.point, s.point); })); if (d > bd) { bd = d; best = s; } });
+    if (best) { pris.push(best); centres[c.ID] = { lat: best.point.lat, lon: best.point.lon }; } else centres[c.ID] = { lat: ptsMoy.lat, lon: ptsMoy.lon };
+  });
+  const plafond = Math.min(CONFIG.TOURNEE_MAX_PAR_CHAUFFEUR, Math.max(1, Math.ceil(total / Math.max(1, ids.length)) + 1));
+  // affectation : les points les plus « décidés » (écart entre 1er et 2e centre) d'abord, plafond par camion
+  const decide = function(s) { const d = ids.map(function(id) { return distKm_(centres[id], s.point); }).sort(function(a, b) { return a - b; }); return (d[1] === undefined ? 0 : d[1] - d[0]); };
+  const ordreAff = loc.slice().sort(function(a, b) { return decide(b) - decide(a); });
+  if (ids.length) ordreAff.forEach(function(s) {
+    const cand = ids.slice().sort(function(a, b) { return distKm_(centres[a], s.point) - distKm_(centres[b], s.point); });
+    const ch = cand.find(function(id) { return charge[id].fixes.length + charge[id].stops.length < plafond; }) || cand[0];
+    charge[ch].stops.push(s); s.nouveau = true;
+  });
+  if (ids.length) sans.forEach(function(s) { const ch = ids.slice().sort(function(a, b) { return (charge[a].fixes.length + charge[a].stops.length) - (charge[b].fixes.length + charge[b].stops.length); })[0]; charge[ch].stops.push(s); s.nouveau = true; });
+  const tournees = ids.map(function(id) {
+    const c = charge[id].c, tous = charge[id].fixes.map(function(x) { x.nouveau = false; return x; }).concat(charge[id].stops);
+    const ordre = ordonnerStops_(tous, depot);
+    return { chauffeurId: id, nom: c.NOM, plaque: String(c.PLAQUE).toUpperCase(), existantes: charge[id].fixes.length, nouvelles: charge[id].stops.length, kmEstime: kmTournee_(ordre, depot),
+      stops: ordre.map(function(s, i) { return { rang: i + 1, expId: s.expId, client: s.client, numCmd: s.numCmd, creneau: s.creneau, urgent: s.urgent, localise: !!s.point, nouveau: !!s.nouveau, chauffeurActuel: s.chauffeurId || "", kmDepuisPrecedent: s.kmDepuisPrecedent === undefined ? null : s.kmDepuisPrecedent }; }) };
+  }).filter(function(t) { return t.stops.length; });
+  if (sans.length) avert.push(sans.length + " livraison(s) sans position GPS connue : répartie(s) sans optimisation de trajet.");
+  let gain = null;
+  if (reaff && aPlanifier.some(function(s) { return s.chauffeurId; })) {
+    const actuel = {}; exps.filter(ouvert).concat([]).forEach(function(e) { if (e.CHAUFFEUR_FLOTTE_ID) (actuel[e.CHAUFFEUR_FLOTTE_ID] = actuel[e.CHAUFFEUR_FLOTTE_ID] || []).push(vue(e)); });
+    const kmAct = Object.keys(actuel).reduce(function(a, k) { return a + kmTournee_(ordonnerStops_(actuel[k], depot), depot); }, 0), kmNouv = tournees.reduce(function(a, t) { return a + t.kmEstime; }, 0);
+    gain = { kmActuel: Math.round(kmAct * 10) / 10, kmPropose: Math.round(kmNouv * 10) / 10 };
+  }
+  return { ok: true, date: jour, reaffecter: reaff, erreur: erreur, tournees: tournees, aPlanifier: aPlanifier.length, deja: figees.length, depot: { lat: depot.lat, lon: depot.lon, source: depot.source }, avertissements: avert, gain: gain,
+    kmTotal: Math.round(tournees.reduce(function(a, t) { return a + t.kmEstime; }, 0) * 10) / 10, coefRoute: CONFIG.COEF_ROUTE };
+}
+function getPlanificationAuto(params) {
+  flotteAutorise_(params.acteurEmail);
+  const jour = /^\d{4}-\d{2}-\d{2}$/.test(String(params.date || "")) ? params.date : dakarJour_(Date.now() + 86400000);
+  return planifier_(params, jour);
+}
+function appliquerPlanification(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const jour = String(params.date || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(jour)) throw new Error("Date invalide");
+  const plan = planifier_(params, jour);   // recalculé côté serveur : on n'applique que ce qui est encore valable
+  if (plan.erreur) throw new Error(plan.erreur);
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let nb = 0;
+  try {
+    const ord = ordreSheet_();
+    rows_(ord, COL_ORD).filter(function(r) { return toIsoDate_(r.DATE) === jour; }).reverse().forEach(function(r) { ord.deleteRow(r._row); });
+    plan.tournees.forEach(function(t) {
+      t.stops.forEach(function(s) {
+        if (s.nouveau && s.chauffeurActuel !== t.chauffeurId) { assignChauffeurLivraison({ expId: s.expId, chauffeurId: t.chauffeurId }); nb++; }
+        ord.appendRow([jour, s.expId, t.chauffeurId, s.rang, now()]);
+        ord.getRange(ord.getLastRow(), COL_ORD.DATE).setNumberFormat("@").setValue(jour);
+      });
+    });
+  } finally { lock.releaseLock(); }
+  return { ok: true, affectees: nb, tournees: plan.tournees.length };
+}
+/** rang (ordre de visite conseillé) d'une livraison pour la journée */
+function rangsTournee_(jour, chauffeurId) {
+  const r = {}; rows_(ordreSheet_(), COL_ORD).forEach(function(x) { if (toIsoDate_(x.DATE) === jour && x.CHAUFFEUR_ID === chauffeurId) r[x.EXP_ID] = Number(x.RANG); });
+  return r;
+}
+
+// ── Retours et reprises de marchandise ─────────────────────────────────────────
+
+const RETOUR_TYPES = { retour: "Retour (le client renvoie)", reprise: "Reprise (nous reprenons chez le client)", echange: "Échange" };
+const RETOUR_MOTIFS = { abime: "Marchandise abîmée", manquant: "Erreur de quantité", erreur_commande: "Erreur de commande", refus_client: "Refus du client", autre: "Autre motif" };
+const RETOUR_STATUTS = { a_planifier: "À planifier", planifie: "Planifié", recupere: "Récupéré", termine: "Clôturé", annule: "Annulé" };
+const COL_RET = { ID:1, EXP_ID:2, CLIENT:3, NUM_CMD:4, TYPE:5, MOTIF:6, DESCRIPTION:7, STATUT:8, DATE_PREVUE:9, CHAUFFEUR_ID:10, CHAUFFEUR_NOM:11, ORIGINE:12, REC_ID:13, PAR:14, TS:15, T_RECUPERE:16, FICHIER:17, NOTE_FIN:18, TEL:19 };
+const RET_HEADERS = ["ID","ExpId","Client","NumCmd","Type","Motif","Description","Statut","DatePrevue","ChauffeurId","Chauffeur","Origine","ReclamationId","Par","Ts","TRecupere","Fichier","NoteFin","Tel"];
+function retourSheet_() { return chauffeurFeuille_("RETOURS_MARCHANDISE", RET_HEADERS, [9, 19]); }
+function retourVue_(r) {
+  return { id: r.ID, expId: r.EXP_ID, client: r.CLIENT, numCmd: r.NUM_CMD, type: r.TYPE, typeLabel: RETOUR_TYPES[r.TYPE] || r.TYPE, motif: r.MOTIF, motifLabel: RETOUR_MOTIFS[r.MOTIF] || r.MOTIF, description: r.DESCRIPTION || "",
+    statut: r.STATUT, statutLabel: RETOUR_STATUTS[r.STATUT] || r.STATUT, datePrevue: toIsoDate_(r.DATE_PREVUE) || null, chauffeurId: r.CHAUFFEUR_ID || "", chauffeur: r.CHAUFFEUR_NOM || "", origine: r.ORIGINE || "manuel", reclamationId: r.REC_ID || "",
+    par: r.PAR || "", at: iso_(r.TS), tRecupere: r.T_RECUPERE ? iso_(r.T_RECUPERE) : null, fichier: r.FICHIER || "", noteFin: r.NOTE_FIN || "", telephone: String(r.TEL || "") };
+}
+function getRetours(params) {
+  flotteAutorise_(params.acteurEmail);
+  const l = rows_(retourSheet_(), COL_RET).map(retourVue_).sort(function(a, b) { return String(b.at).localeCompare(String(a.at)); });
+  const chs = chauffeursCodes_().filter(actifChauffeur_);
+  return { ok: true, retours: l.slice(0, 300), ouverts: l.filter(function(x) { return ["a_planifier", "planifie", "recupere"].indexOf(x.statut) !== -1; }).length, types: RETOUR_TYPES, motifs: RETOUR_MOTIFS, statuts: RETOUR_STATUTS,
+    chauffeurs: chs.map(function(c) { return { id: c.ID, nom: c.NOM }; }) };
+}
+function creerRetour(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const type = String(params.type || ""), motif = String(params.motif || ""), desc = String(params.description || "").trim();
+  if (!RETOUR_TYPES[type]) throw new Error("Choisissez le type (retour, reprise, échange)");
+  if (!RETOUR_MOTIFS[motif]) throw new Error("Choisissez le motif");
+  if (desc.length < 5) throw new Error("Décrivez la marchandise concernée (références, quantités)");
+  let client = String(params.client || "").trim(), numCmd = "", expId = String(params.expId || ""), tel = "";
+  if (expId) {
+    const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === expId; });
+    if (!e) throw new Error("Livraison introuvable");
+    const cm = getCmdsCache()[e.CMD_ID] || {}; client = cm.NOM_CLIENT || client; numCmd = e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "";
+    const cl = clientInterneParNom_(client, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE)); tel = cl ? String(cl.TELEPHONE || "") : "";
+  }
+  if (!client) throw new Error("Indiquez le client ou choisissez la livraison concernée");
+  const id = genId(), sh = retourSheet_();
+  sh.appendRow([id, expId, client, numCmd, type, motif, desc.substring(0, 500), "a_planifier", "", "", "", params.reclamationId ? "reclamation" : "manuel", String(params.reclamationId || ""), u.NOM || u.EMAIL, now(), "", "", "", tel]);
+  sh.getRange(sh.getLastRow(), COL_RET.TEL).setNumberFormat("@").setValue(tel);
+  if (params.reclamationId) {
+    try { const rs = recSheet_(), r = rows_(rs, COL_REC).find(function(x) { return x.ID === params.reclamationId; }); if (r) { if (r.STATUT === "nouvelle") rs.getRange(r._row, COL_REC.STATUT).setValue("en_cours"); rs.getRange(r._row, COL_REC.SUITE).setValue((r.SUITE ? r.SUITE + "\n" : "") + Utilities.formatDate(new Date(), "Africa/Dakar", "dd/MM HH:mm") + " — " + (u.NOM || u.EMAIL) + " : " + RETOUR_TYPES[type] + " enregistré(e)."); } } catch (e) { console.error("lien réclamation : " + e.message); }
+  }
+  return { ok: true, id: id };
+}
+function planifierRetour(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const sh = retourSheet_(), r = rows_(sh, COL_RET).find(function(x) { return x.ID === params.id; });
+  if (!r) throw new Error("Retour introuvable");
+  if (["a_planifier", "planifie"].indexOf(r.STATUT) === -1) throw new Error("Ce retour n'est plus planifiable");
+  const ch = chauffeursCodes_().find(function(c) { return c.ID === params.chauffeurId; });
+  if (!ch) throw new Error("Choisissez le chauffeur");
+  const date = String(params.date || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < dakarJour_()) throw new Error("Choisissez une date à partir d'aujourd'hui");
+  sh.getRange(r._row, COL_RET.STATUT).setValue("planifie");
+  sh.getRange(r._row, COL_RET.DATE_PREVUE).setNumberFormat("@").setValue(date);
+  sh.getRange(r._row, COL_RET.CHAUFFEUR_ID).setValue(ch.ID);
+  sh.getRange(r._row, COL_RET.CHAUFFEUR_NOM).setValue(ch.NOM);
+  try { alerteFlotte_("ret_" + r.ID + "_" + date + ch.ID, "RETOUR", "Retour à récupérer — " + r.CLIENT, ch.NOM + " doit récupérer le " + date.split("-").reverse().join("/") + " chez " + r.CLIENT + " : " + String(r.DESCRIPTION).substring(0, 160), { chauffeurId: ch.ID, expId: r.EXP_ID, page: "#/flotte/retours", ttl: 21600 }); } catch (e) {}
+  return { ok: true };
+}
+function majStatutRetour(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const sh = retourSheet_(), r = rows_(sh, COL_RET).find(function(x) { return x.ID === params.id; });
+  if (!r) throw new Error("Retour introuvable");
+  const st = String(params.statut || "");
+  if (["termine", "annule"].indexOf(st) === -1) throw new Error("Statut inconnu");
+  if (st === "termine" && r.STATUT !== "recupere") throw new Error("Le retour doit d'abord être récupéré par le chauffeur");
+  sh.getRange(r._row, COL_RET.STATUT).setValue(st);
+  if (params.note) sh.getRange(r._row, COL_RET.NOTE_FIN).setValue(String(params.note).trim().substring(0, 300));
+  return { ok: true };
+}
+/** Côté chauffeur : retours à récupérer aujourd'hui (ou en retard). */
+function retoursChauffeur_(ch) {
+  const auj = dakarJour_();
+  return rows_(retourSheet_(), COL_RET).filter(function(r) { return r.STATUT === "planifie" && r.CHAUFFEUR_ID === ch.ID && toIsoDate_(r.DATE_PREVUE) <= auj; }).map(retourVue_);
+}
+function chauffeurRetourFait(params) {
+  const c = chauffeurDe_(params);
+  const sh = retourSheet_(), r = rows_(sh, COL_RET).find(function(x) { return x.ID === params.id; });
+  if (!r || r.CHAUFFEUR_ID !== c.ch.ID) throw new Error("Ce retour ne vous est pas attribué");
+  if (r.STATUT !== "planifie") throw new Error("Ce retour est déjà traité");
+  let fichier = "";
+  if (params.photo) fichier = photoFlotteSave_("RETOURS", "CLIENTS", "RET:" + r.ID, "retour", params.photo, "retour_" + r.ID, c.u);
+  sh.getRange(r._row, COL_RET.STATUT).setValue("recupere");
+  sh.getRange(r._row, COL_RET.T_RECUPERE).setValue(now());
+  sh.getRange(r._row, COL_RET.FICHIER).setValue(fichier);
+  if (params.commentaire) sh.getRange(r._row, COL_RET.NOTE_FIN).setValue(String(params.commentaire).trim().substring(0, 300));
+  try { alerteFlotte_("retok_" + r.ID, "RETOUR", "Retour récupéré — " + r.CLIENT, c.ch.NOM + " a récupéré la marchandise chez " + r.CLIENT + (params.commentaire ? " (« " + String(params.commentaire).substring(0, 120) + " »)" : "") + ".", { chauffeurId: c.ch.ID, expId: r.EXP_ID, page: "#/flotte/retours", ttl: 21600 }); } catch (e) {}
+  return { ok: true };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

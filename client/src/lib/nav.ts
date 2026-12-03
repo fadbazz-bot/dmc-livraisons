@@ -32,6 +32,8 @@ import {
   MessageSquare,
   Gauge,
   Wallet,
+  Sparkles,
+  Undo2,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { Role } from "@/types/domain";
@@ -77,6 +79,9 @@ export const FLOTTE_SOUS_MENU: NavChild[] = [
   { to: "/flotte/rendez-vous",     label: "Rendez-vous clients", icon: CalendarCheck, section: "Clients" },
   { to: "/flotte/reclamations",    label: "Réclamations",    icon: Megaphone,     section: "Clients" },
   { to: "/flotte/messages",        label: "Messages clients", icon: MessageSquare, section: "Clients" },
+  { to: "/flotte/planification",   label: "Tournées & charge", icon: Sparkles,     section: "Livraisons" },
+  { to: "/flotte/atelier",         label: "Atelier",         icon: Wrench,        section: "Chauffeurs" },
+  { to: "/flotte/retours",         label: "Retours & reprises", icon: Undo2,      section: "Clients" },
   { to: "/flotte/pilotage",        label: "Pilotage direction", icon: Gauge,       section: "Suivi" },
   { to: "/flotte/depenses",        label: "Dépenses & coûts", icon: Wallet,        section: "Suivi" },
   { to: "/flotte/export",          label: "Export Excel",    icon: FileSpreadsheet, section: "Suivi" },

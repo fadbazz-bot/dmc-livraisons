@@ -17,6 +17,7 @@ import { calculerDatePrevueLocale } from "@/lib/flotte";
 import { categorieZone, siteDeZone } from "@/lib/portee";
 import { CHAUFFEURS, CLIENTS, SITE_DAKAR, SITE_DIAM, telephoneClient } from "./donnees";
 import { CATEGORIES_DEP, pilotageDemo } from "./pilotage";
+import { MOTIFS_RETOUR, TYPES_RETOUR, appliquerPlanifDemo, atelierVue, planifDemo, previsionDemo, retoursVue } from "./operations";
 import { MODELES_MESSAGES, etat, prochainId, reinitialiser, sauver, siteDeChauffeur, type ExpD, type MissionD } from "./etat";
 import { J, MIN, chemin, distanceKm, encoderPolyline, iso, imagePhoto, imageSignature, jourDe, longueurKm, ondulationPour, pdfDataUrl, pointSur, type Pt } from "./outils";
 
@@ -1133,12 +1134,14 @@ async function traiter(action: string, p: any): Promise<any> {
           statut: (m?.statut ?? "a_recuperer") as StatutMission, point: pt ?? null, pointConnu: !!pt, tRecupere: m?.tRecupere ?? null, tArrive: m?.tArrive ?? null,
           tLivre: m?.tLivre ?? null, tEchec: m?.tEchec ?? null, echecMotif: m?.echecMotif ?? "",
         };
-      }).sort((a, b) => Number(b.urgent) - Number(a.urgent) || a.client.localeCompare(b.client));
+      }).sort((a, b) => (s.rangs[a.expId] ?? 99) - (s.rangs[b.expId] ?? 99) || Number(b.urgent) - Number(a.urgent) || a.client.localeCompare(b.client))
+        .map((m) => ({ ...m, rang: s.rangs[m.expId] ?? null }));
       const rep: MissionsChauffeurReponse = {
         chauffeur: { id: ch.id, nom: ch.nom, plaque: ch.plaque, codeGps: ch.codeGps ?? "" },
         journee: j?.debut ? { debut: j.debut, fin: j.fin, actif: !j.fin, kmReel: j.kmReel } : null,
         gps: pos ? { dernierPointAt: pos.at, ageMin: pos.ageMin, precisionM: pos.precisionM, batterie: pos.batterie } : null,
-        missions, params: { rayonDefautM: 150, photosMin: 1, photosMax: 8, silenceMin: 10, blObligatoire: true },
+        missions, retours: retoursVue(s).retours.filter((r) => r.chauffeurId === ch.id && r.statut === "planifie" && (r.datePrevue ?? "") <= aujourdhui()),
+        params: { rayonDefautM: 150, photosMin: 1, photosMax: 8, silenceMin: 10, blObligatoire: true },
       };
       return rep;
     }
@@ -1519,6 +1522,83 @@ async function traiter(action: string, p: any): Promise<any> {
       return { ok: true, id: d.id };
     }
     case "supprimerDepenseFlotte": { s.depenses = s.depenses.filter((d) => d.id !== p.id); sauver(); return { ok: true }; }
+
+    // ── Opérations : atelier, tournées, prévision, retours ─────────────────
+    case "getAtelier": return atelierVue(s, aujourdhui());
+    case "majIntervention": {
+      if (!["admin", "chef_flotte"].includes(u?.role ?? "")) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+      if (!p.plaque) throw new Error("Choisissez le véhicule");
+      if (!String(p.description || "").trim()) throw new Error("Décrivez l'intervention");
+      const ex = p.id ? s.atelier.find((i) => i.id === p.id) : undefined;
+      if (!ex && s.atelier.some((i) => i.plaque === p.plaque && i.statut === "en_cours")) throw new Error(`Le véhicule ${p.plaque} est déjà à l'atelier`);
+      const i = { ...(ex ?? { id: prochainId("ATL"), sortie: null, coutReel: null, km: null, statut: "en_cours" as const, enRetard: false, joursImmobilise: null, typeLabel: "" }), plaque: p.plaque, type: p.type, description: String(p.description).trim(), entree: p.entree || aujourdhui(), sortiePrevue: p.sortiePrevue || null, atelier: p.atelier ?? "", coutEstime: p.coutEstime ? Number(p.coutEstime) : null, par: u?.nom ?? "" };
+      if (ex) Object.assign(ex, i); else s.atelier.unshift(i);
+      sauver();
+      return { ok: true, id: i.id };
+    }
+    case "cloreIntervention": {
+      if (!["admin", "chef_flotte"].includes(u?.role ?? "")) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+      const i = s.atelier.find((x) => x.id === p.id);
+      if (!i) throw new Error("Intervention introuvable");
+      if (p.annuler) { i.statut = "annule"; i.sortie = aujourdhui(); sauver(); return { ok: true }; }
+      i.statut = "termine"; i.sortie = p.sortie || aujourdhui(); i.coutReel = p.coutReel ? Number(p.coutReel) : null; i.km = p.km ? Number(p.km) : null;
+      let depenseCreee = false;
+      if (i.coutReel && p.creerDepense !== false) {
+        const cat = i.type === "controle_technique" || i.type === "accident" || i.type === "autre" ? "reparation" : i.type;
+        s.depenses.push({ id: prochainId("DEP"), date: i.sortie ?? aujourdhui(), dateFin: null, cible: "vehicule", ref: i.plaque, refLabel: i.plaque, categorie: cat, categorieLabel: CATEGORIES_DEP[cat] ?? cat, montant: i.coutReel, mensuel: false, note: `Atelier — ${i.description}`, par: u?.nom ?? "" });
+        depenseCreee = true;
+      }
+      if (i.type === "entretien" && i.km && s.vehicules[i.plaque]) { s.vehicules[i.plaque].dernierEntretienKm = i.km; s.vehicules[i.plaque].dernierEntretienDate = i.sortie; }
+      sauver();
+      return { ok: true, depenseCreee };
+    }
+    case "getPrevisionCharge": return previsionDemo(s, Math.min(31, Math.max(1, Number(p.jours) || 14)), aujourdhui());
+    case "getPlanificationAuto": {
+      if (!["admin", "chef_flotte", "coordinateur"].includes(u?.role ?? "")) throw new Error("Réservé à l'administrateur, au coordinateur ou au responsable des chauffeurs");
+      return planifDemo(s, p.date, p.reaffecter === true || p.reaffecter === "true");
+    }
+    case "appliquerPlanification": {
+      if (!["admin", "chef_flotte", "coordinateur"].includes(u?.role ?? "")) throw new Error("Réservé à l'administrateur, au coordinateur ou au responsable des chauffeurs");
+      const r = appliquerPlanifDemo(s, p.date, p.reaffecter === true || p.reaffecter === "true");
+      sauver();
+      return { ok: true, ...r };
+    }
+    case "getRetours": return retoursVue(s);
+    case "creerRetour": {
+      if (!String(p.description || "").trim()) throw new Error("Décrivez la marchandise concernée");
+      if (!String(p.client || "").trim()) throw new Error("Indiquez le client");
+      if (!TYPES_RETOUR[p.type] || !MOTIFS_RETOUR[p.motif]) throw new Error("Type ou motif invalide");
+      const cli = CLIENTS.find((c) => c.nom.toLowerCase() === String(p.client).trim().toLowerCase());
+      const id = prochainId("RET");
+      s.retours.unshift({ id, expId: p.expId ?? "", client: String(p.client).trim(), numCmd: "", type: p.type, typeLabel: "", motif: p.motif, motifLabel: "", description: String(p.description).trim(), statut: "a_planifier", statutLabel: "", datePrevue: null, chauffeurId: "", chauffeur: "", origine: p.reclamationId ? "reclamation" : "manuel", reclamationId: p.reclamationId ?? "", par: u?.nom ?? "", at: iso(Date.now()), tRecupere: null, fichier: "", noteFin: "", telephone: cli ? telephoneClient(CLIENTS.indexOf(cli)) : "" });
+      sauver();
+      return { ok: true, id };
+    }
+    case "planifierRetour": {
+      const r = s.retours.find((x) => x.id === p.id);
+      if (!r) throw new Error("Retour introuvable");
+      if (!s.chauffeurs.some((c) => c.id === p.chauffeurId)) throw new Error("Choisissez un chauffeur");
+      r.chauffeurId = p.chauffeurId; r.datePrevue = p.date; r.statut = "planifie";
+      sauver();
+      return { ok: true };
+    }
+    case "majStatutRetour": {
+      const r = s.retours.find((x) => x.id === p.id);
+      if (!r) throw new Error("Retour introuvable");
+      r.statut = p.statut; if (p.note) r.noteFin = String(p.note);
+      sauver();
+      return { ok: true };
+    }
+    case "chauffeurRetourFait": {
+      const ch = chauffeurParEmail(p.acteurEmail);
+      const r = s.retours.find((x) => x.id === p.id && x.chauffeurId === ch?.id);
+      if (!r) throw new Error("Ce retour ne vous est pas attribué");
+      r.statut = "recupere"; r.tRecupere = iso(Date.now()); if (p.commentaire) r.noteFin = String(p.commentaire);
+      if (p.photo) { const f = `DEMO-RET-${r.id}`; fichiersMemoire.set(f, p.photo); r.fichier = f; }
+      s.alertes.unshift({ at: iso(Date.now()), type: "RETOUR", chauffeur: ch?.nom ?? "", expId: "", titre: `Retour récupéré — ${r.client}`, texte: r.description });
+      sauver();
+      return { ok: true };
+    }
 
     // ── Relation client (côté responsable) ─────────────────────────────────
     case "getParamsNotifications": return paramsNotif();
