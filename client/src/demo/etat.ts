@@ -2,10 +2,11 @@ import type {
   ConformiteLivraison, EtatLivraison, Expedition, PrepareVeille, TypeMouvement, Utilisateur,
   ChauffeurFlotte, ClientLivraisonInterne, MotifRetard, MotifRetardFlotte, PhotoChargement,
 } from "@/types/domain";
-import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DepenseFlotte, DocumentFlotte, EtatVehicule, InterventionAtelier, MessageClient, NiveauCarburant, ParamsNotifications, Proprete, RdvInfo, Reclamation, RetourMarchandise, StatutMission } from "@/types/chauffeur";
+import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DepenseFlotte, DocumentFlotte, EtatVehicule, InterventionAtelier, JournalLigne, MessageClient, NiveauCarburant, ParamsNotifications, Proprete, RdvInfo, Reclamation, RetourMarchandise, Sauvegarde, StatutMission } from "@/types/chauffeur";
 import type { NonConformite } from "@/api/appsScript";
 import { CLE_ETAT_DEMO } from "./mode";
 import { operationsDemo } from "./operations";
+import { securiteDemo } from "./securite";
 import {
   CHAUFFEURS, CLIENTS, MOTIFS_FLOTTE, MOTIFS_RETARD, SITE_DAKAR, SITE_DIAM, clientsReferentiel, telephoneClient, utilisateursDemo,
 } from "./donnees";
@@ -66,7 +67,7 @@ export interface AvisD { note: number; commentaire: string; at: string }
 export interface RdvD extends RdvInfo { expId: string }
 
 export interface Etat {
-  v: 6;
+  v: 7;
   genereLe: number;
   jour: string;
   seq: number;
@@ -93,6 +94,9 @@ export interface Etat {
   rdvs: RdvD[];
   depenses: DepenseFlotte[];
   atelier: InterventionAtelier[];
+  journal: JournalLigne[];
+  sauvegardes: Sauvegarde[];
+  push: { actif: boolean; topic: string; serveur: string; contenu: "minimal" | "complet"; types: string[] };
   retours: RetourMarchandise[];
   /** Ordre de visite conseillé (planification automatique) : expId → rang */
   rangs: Record<string, number>;
@@ -655,10 +659,10 @@ export function construireEtat(now: number = Date.now()): Etat {
   });
 
   return {
-    v: 6, genereLe: now, jour: jourDe(now), seq,
+    v: 7, genereLe: now, jour: jourDe(now), seq,
     utilisateurs, chauffeurs: CHAUFFEURS.map(({ prenom: _p, libelleVehicule: _l, ...c }) => c), clients: clientsReferentiel(),
     motifsFlotte: MOTIFS_FLOTTE.slice(), motifs: MOTIFS_RETARD.slice(), pointsClients, vehicules, exps, ncs, journees, controles, pleins,
-    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [], ...relationClientDemo(exps, now), depenses: depensesDemo(chargements, now), ...operationsDemo({ chauffeurs: CHAUFFEURS }, now), rangs: {},
+    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [], ...relationClientDemo(exps, now), depenses: depensesDemo(chargements, now), ...operationsDemo({ chauffeurs: CHAUFFEURS }, now), rangs: {}, ...securiteDemo(now, { admin: utilisateurs.find((x) => x.role === "admin")?.nom ?? "Administrateur", chef: utilisateurs.find((x) => x.role === "chef_flotte")?.nom ?? "Mamadou Diallo", coord: utilisateurs.find((x) => x.role === "coordinateur")?.nom ?? "Coordinateur" }),
   };
 }
 
@@ -705,7 +709,7 @@ export function etat(): Etat {
     if (brut) {
       const e = JSON.parse(brut) as Etat;
       // Les dates de la démo sont relatives à aujourd'hui : un autre jour (ou 12 h plus tard), on repart à neuf
-      if (e.v === 6 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
+      if (e.v === 7 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
         enMemoire = e;
         return e;
       }

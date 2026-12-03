@@ -17,6 +17,7 @@ import { calculerDatePrevueLocale } from "@/lib/flotte";
 import { categorieZone, siteDeZone } from "@/lib/portee";
 import { CHAUFFEURS, CLIENTS, SITE_DAKAR, SITE_DIAM, telephoneClient } from "./donnees";
 import { CATEGORIES_DEP, pilotageDemo } from "./pilotage";
+import { JOURNAL_LIBELLES, apercuDemo, journalDemo, journaliserDemo, pushDemo, sauvegardesDemo, TYPES_PUSH_VALIDES } from "./securite";
 import { MOTIFS_RETOUR, TYPES_RETOUR, appliquerPlanifDemo, atelierVue, planifDemo, previsionDemo, retoursVue } from "./operations";
 import { MODELES_MESSAGES, etat, prochainId, reinitialiser, sauver, siteDeChauffeur, type ExpD, type MissionD } from "./etat";
 import { J, MIN, chemin, distanceKm, encoderPolyline, iso, imagePhoto, imageSignature, jourDe, longueurKm, ondulationPour, pdfDataUrl, pointSur, type Pt } from "./outils";
@@ -1523,6 +1524,45 @@ async function traiter(action: string, p: any): Promise<any> {
     }
     case "supprimerDepenseFlotte": { s.depenses = s.depenses.filter((d) => d.id !== p.id); sauver(); return { ok: true }; }
 
+    // ── Sécurité : journal, sauvegardes, alertes téléphone ─────────────────
+    case "getJournalModifs": if (u?.role !== "admin") throw new Error("Réservé à l'administrateur"); return journalDemo(s, p);
+    case "getSauvegardes": if (u?.role !== "admin") throw new Error("Réservé à l'administrateur"); return sauvegardesDemo(s);
+    case "creerSauvegarde": {
+      if (u?.role !== "admin") throw new Error("Réservé à l'administrateur");
+      const j = new Date(now).toLocaleString("sv-SE", { timeZone: "Africa/Dakar" }).slice(0, 16).replace(":", "h");
+      s.sauvegardes.unshift({ id: prochainId("BAK"), nom: `DMC Livraisons — copie manuelle ${j}`, type: "manuelle", at: iso(now), url: "#" });
+      sauver();
+      return { ok: true, nom: s.sauvegardes[0].nom };
+    }
+    case "getSauvegardeApercu": if (u?.role !== "admin") throw new Error("Réservé à l'administrateur"); return apercuDemo(s, p.id);
+    case "restaurerSauvegarde": {
+      if (u?.role !== "admin") throw new Error("Réservé à l'administrateur");
+      if (p.confirmation !== "RESTAURER") throw new Error("Tapez RESTAURER pour confirmer");
+      const ap = apercuDemo(s, p.id);
+      const f = ap.feuilles.find((x) => x.nom === p.feuille);
+      if (!f) throw new Error("Cette feuille ne peut pas être restaurée depuis l'application");
+      const nom = `DMC Livraisons — avant restauration ${new Date(now).toLocaleString("sv-SE", { timeZone: "Africa/Dakar" }).slice(0, 16).replace(":", "h")} (${f.nom})`;
+      s.sauvegardes.unshift({ id: prochainId("BAK"), nom, type: "avant_restauration", at: iso(now), url: "#" });
+      sauver();
+      return { ok: true, feuille: f.nom, lignes: f.lignesSauvegarde, copieAvant: nom };
+    }
+    case "getParamsPush": if (!["admin", "chef_flotte"].includes(u?.role ?? "")) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs"); return pushDemo(s, u?.role === "admin");
+    case "setParamsPush": {
+      if (u?.role !== "admin") throw new Error("Réservé à l'administrateur");
+      if (p.generer) s.push.topic = `dmc-${Array.from({ length: 22 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("")}`;
+      if (p.serveur) { if (!/^https:\/\/[^\s/]+$/.test(String(p.serveur).trim().replace(/\/+$/, ""))) throw new Error("L'adresse du serveur doit commencer par https:// (ex. https://ntfy.sh)"); s.push.serveur = String(p.serveur).trim().replace(/\/+$/, ""); }
+      if (p.contenu) s.push.contenu = p.contenu === "complet" ? "complet" : "minimal";
+      if (Array.isArray(p.types)) s.push.types = p.types.filter((t: string) => TYPES_PUSH_VALIDES.includes(t));
+      if (p.actif !== undefined) { if (p.actif && !s.push.topic) throw new Error("Créez d'abord un sujet (bouton « Générer un sujet »)"); s.push.actif = !!p.actif; }
+      sauver();
+      return pushDemo(s, true);
+    }
+    case "testerPush": {
+      if (u?.role !== "admin") throw new Error("Réservé à l'administrateur");
+      if (!s.push.topic) throw new Error("Créez d'abord un sujet");
+      return { ok: true };
+    }
+
     // ── Opérations : atelier, tournées, prévision, retours ─────────────────
     case "getAtelier": return atelierVue(s, aujourdhui());
     case "majIntervention": {
@@ -1678,6 +1718,7 @@ export async function appelDemo<T>(action: string, params: Record<string, unknow
   await attendre(90 + Math.random() * 120);
   const copie = JSON.parse(JSON.stringify(params ?? {}));
   const res = await traiter(action, copie);
+  if (JOURNAL_LIBELLES[action]) { journaliserDemo(etat(), action, copie, Date.now()); sauver(); }
   // Copie profonde : l'application ne doit jamais modifier l'état de la démo par accident
   return JSON.parse(JSON.stringify(res)) as T;
 }

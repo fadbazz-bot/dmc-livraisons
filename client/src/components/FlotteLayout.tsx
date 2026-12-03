@@ -28,11 +28,13 @@ import {
   Sparkles,
   Wrench,
   Undo2,
+  ShieldCheck,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/cn";
+import { notifNavigateurActive, useNotifNavigateur } from "@/lib/notifNavigateur";
 
 interface FlotteSection {
   to: string;
@@ -59,6 +61,7 @@ const SECTIONS: FlotteSection[] = [
   { to: "/flotte/planification",     label: "Tournées",       icon: Sparkles,       description: "Planification automatique, charge" },
   { to: "/flotte/atelier",           label: "Atelier",        icon: Wrench,         description: "Véhicules immobilisés" },
   { to: "/flotte/retours",           label: "Retours",        icon: Undo2,          description: "Reprises et échanges" },
+  { to: "/flotte/securite",          label: "Sécurité",       icon: ShieldCheck,    description: "Journal, sauvegardes, alertes téléphone" },
   { to: "/flotte/pilotage",          label: "Pilotage",       icon: Gauge,          description: "Tableau de bord direction et coûts" },
   { to: "/flotte/depenses",          label: "Dépenses",       icon: Wallet,         description: "Salaires, assurance, sous-traitance" },
   { to: "/flotte/carburant",         label: "Carburant",      icon: Fuel,           description: "Pleins suspects" },
@@ -94,6 +97,7 @@ export function FlotteLayout({ children, subtitle, rightSlot }: Props) {
   const [location] = useLocation();
   const qc = useQueryClient();
   const toast = useToast();
+  useNotifNavigateur(notifNavigateurActive());
 
   const canAccess =
     user &&

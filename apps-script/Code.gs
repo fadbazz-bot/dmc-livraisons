@@ -414,6 +414,15 @@ function handleRequest(e) {
       "initSheets":             () => initSheets(),
       // Test
       "testWebhook":            () => testWebhook(),
+      // Sécurité : journal, sauvegardes, alertes téléphone
+      "getJournalModifs":       () => getJournalModifs(params),
+      "getSauvegardes":         () => getSauvegardes(params),
+      "creerSauvegarde":        () => creerSauvegarde(params),
+      "getSauvegardeApercu":    () => getSauvegardeApercu(params),
+      "restaurerSauvegarde":    () => restaurerSauvegarde(params),
+      "getParamsPush":          () => getParamsPush(params),
+      "setParamsPush":          () => setParamsPush(params),
+      "testerPush":             () => testerPush(params),
     };
 
     // Anciennes versions de l'application : la décision sur une non-conformité envoyait le texte de l'action
@@ -428,7 +437,7 @@ function handleRequest(e) {
     } else if (!routes[action] && ["recupere", "arrive", "livre", "echec"].indexOf(String(action)) !== -1 && !params.jalon) {
       params.jalon = String(action); action = "chauffeurJalon";
     }
-    authentifierRequete_(action, params);
+    const authReq = authentifierRequete_(action, params);
     ctxEchec = { action: action, expId: params.expId || (Array.isArray(params.expIds) ? params.expIds[0] : ""), email: params.acteurEmail, nom: params.acteurNom };
 
     if (!action || !routes[action]) {
@@ -437,6 +446,7 @@ function handleRequest(e) {
 
     ensureSheetsExist();
     const result = routes[action]();
+    journaliserModif_(action, params, authReq);
     return jsonResponse(result);
 
   } catch(err) {
@@ -6723,6 +6733,7 @@ function alerteFlotte_(cle, type, titre, texte, opts) {
     const to = opts.dest || destinatairesFlotte_();
     if (to.length) GmailApp.sendEmail(to.join(","), "[DMC Flotte] " + titre, texte + "\n\n" + lien + "\n\n— DMC Livraisons", { name: "DMC Livraisons" });
   } catch (e) { console.error("alerte mail : " + e.message); }
+  pushAlerte_(type, titre, texte, lien);
   return true;
 }
 
@@ -7279,6 +7290,7 @@ function sauvegardeQuotidienne() {
   while (it.hasNext()) { const f = it.next(); if (f.getName().indexOf("DMC Livraisons — sauvegarde ") === 0) tous.push(f); }
   tous.sort(function(a, b) { return b.getName().localeCompare(a.getName()); });
   tous.slice(CONFIG.SAUVEGARDES_GARDER).forEach(function(f) { f.setTrashed(true); });
+  try { journalPurger_(); } catch (e) { console.error("purge journal : " + e.message); }
   return { ok: true, copies: Math.min(tous.length, CONFIG.SAUVEGARDES_GARDER), dossier: dossier.getUrl() };
 }
 
@@ -8863,6 +8875,8 @@ const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "gps", "getSuiviClient", "
 const ACTIONS_ROLES = {
   getAllUtilisateurs: ["admin"], addUser: ["admin"], updateUser: ["admin"], deleteUser: ["admin"], hardDeleteUser: ["admin"],
   seedFlotteDemo: ["admin"], clearFlotteDemo: ["admin"], initSheets: ["admin"], testWebhook: ["admin"],
+  getJournalModifs: ["admin"], getSauvegardes: ["admin"], creerSauvegarde: ["admin"], getSauvegardeApercu: ["admin"], restaurerSauvegarde: ["admin"], setParamsPush: ["admin"], testerPush: ["admin"],
+  getParamsPush: ["admin", "chef_flotte"],
   addMotifRetard: ["admin", "coordinateur"], updateMotifRetard: ["admin", "coordinateur"], deleteMotifRetard: ["admin", "coordinateur"],
 };
 const PARAMS_IDENTITE = ["controleurEmail", "commercialEmail", "parEmail", "respEmail"];
@@ -8977,4 +8991,263 @@ function autoriserModuleChauffeur() {
   essai("Google Maps", function() { Maps.newDirectionFinder().setOrigin(14.6928, -17.4467).setDestination(14.7167, -17.4677).setMode(Maps.DirectionFinder.Mode.DRIVING).getDirections(); });
   console.log(resultats.join("\n"));
   return resultats;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//  MODULE SÉCURITÉ : journal des modifications, sauvegardes / restauration, alertes téléphone
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+CONFIG.JOURNAL_MAX_LIGNES = 30000;   // au-delà, les 5 000 plus anciennes lignes sont supprimées (chaque nuit)
+CONFIG.COPIES_MANUELLES_GARDER = 10;
+
+// ── Journal des modifications (qui a fait quoi, quand) ───────────────────────────────
+
+const COL_JMOD = { TS:1, EMAIL:2, NOM:3, ROLE:4, ACTION:5, LIBELLE:6, CIBLE:7, DETAIL:8 };
+const JOURNAL_ACTIONS = {
+  addUser: "Utilisateur créé", updateUser: "Utilisateur modifié", deleteUser: "Utilisateur désactivé", hardDeleteUser: "Utilisateur supprimé définitivement",
+  addMotifRetard: "Motif de retard ajouté", updateMotifRetard: "Motif de retard modifié", deleteMotifRetard: "Motif de retard supprimé",
+  addChauffeurFlotte: "Chauffeur ajouté", updateChauffeurFlotte: "Chauffeur modifié", deleteChauffeurFlotte: "Chauffeur supprimé",
+  addClientInterne: "Client ajouté", updateClientInterne: "Client modifié", deleteClientInterne: "Client supprimé",
+  addMotifFlotte: "Motif flotte ajouté", updateMotifFlotte: "Motif flotte modifié", deleteMotifFlotte: "Motif flotte supprimé",
+  updateVehiculeFlotte: "Véhicule modifié", updateSuiviLivraison: "Suivi de livraison modifié", replanifierLivraison: "Livraison replanifiée",
+  archiveExpeditions: "Expéditions archivées", unarchiveExpeditions: "Expéditions désarchivées", regulariserSorties: "Sorties régularisées",
+  annulerEtapeExpedition: "Étape d'expédition annulée", transfererEntree: "Entrée transférée", corrigerEntree: "Entrée corrigée",
+  creerNonConformite: "Non-conformité créée", decisionNonConformite: "Décision sur une non-conformité", validerJustif: "Justification validée", contredireJustif: "Justification contredite",
+  supprimerChargement: "Chargement supprimé", majAccident: "Accident mis à jour", majDocumentFlotte: "Document de flotte modifié", supprimerDocumentFlotte: "Document de flotte supprimé",
+  majDepenseFlotte: "Dépense enregistrée", supprimerDepenseFlotte: "Dépense supprimée", majIntervention: "Intervention atelier enregistrée", cloreIntervention: "Intervention atelier clôturée",
+  appliquerPlanification: "Planification appliquée", creerRetour: "Retour créé", planifierRetour: "Retour planifié", majStatutRetour: "Retour clôturé ou annulé",
+  majReclamation: "Réclamation traitée", annulerRdv: "Rendez-vous annulé", revoquerLienSuivi: "Lien de suivi révoqué",
+  setParamsNotifications: "Réglages des messages clients", setParamsRapport: "Destinataires du rapport", setParamsPush: "Réglages des alertes téléphone",
+  adminSupprimerLignes: "Lignes supprimées (administration)", adminRestaurer: "Corbeille : restauration", adminViderCorbeille: "Corbeille vidée", adminRecalculerTempsService: "Temps de service recalculés",
+  importNavConfirmation: "Import de confirmations NAV", initialiserModuleChauffeur: "Module chauffeur initialisé", creerSauvegarde: "Sauvegarde manuelle", restaurerSauvegarde: "Restauration d'une feuille",
+  seedFlotteDemo: "Données de démonstration chargées", clearFlotteDemo: "Données de démonstration effacées", initSheets: "Feuilles initialisées",
+};
+const JOURNAL_SECRET_RE = /token|pin|pass|mdp|secret|photo|signature|fichier|base64|image|twilio|webhook|topic|cle$|key$|^data/i;
+
+function journalSheet_() { return chauffeurFeuille_("JOURNAL_MODIFS", ["Ts", "Email", "Nom", "Role", "Action", "Libelle", "Cible", "Detail"], [1]); }
+
+function journalCible_(p) {
+  const ks = ["id", "expId", "plaque", "chauffeurId", "email", "userEmail", "numCmd", "nom", "feuille"];
+  for (let i = 0; i < ks.length; i++) {
+    const v = p[ks[i]];
+    if (v !== undefined && v !== null && v !== "") return String(Array.isArray(v) ? v.slice(0, 3).join(", ") + (v.length > 3 ? "…" : "") : v).substring(0, 80);
+  }
+  if (Array.isArray(p.expIds) && p.expIds.length) return p.expIds.slice(0, 3).join(", ") + (p.expIds.length > 3 ? " (+" + (p.expIds.length - 3) + ")" : "");
+  return "";
+}
+function journalDetail_(p) {
+  const out = [];
+  Object.keys(p).forEach(function(k) {
+    if (k === "action" || k === "acteurEmail" || k === "acteurNom" || JOURNAL_SECRET_RE.test(k)) return;
+    let v = p[k];
+    if (v === undefined || v === null || v === "") return;
+    if (typeof v === "object") { try { v = JSON.stringify(v); } catch (e) { v = "[objet]"; } }
+    v = String(v).replace(/\s+/g, " ");
+    if (v.length > 90) v = v.substring(0, 90) + "…";
+    out.push(k + " = " + v);
+  });
+  return out.join(" ; ").substring(0, 400);
+}
+/** Appelée après chaque action réussie : n'enregistre que les modifications importantes (JOURNAL_ACTIONS). Ne bloque jamais l'action. */
+function journaliserModif_(action, params, auth) {
+  try {
+    if (!JOURNAL_ACTIONS[action]) return;
+    const email = String((auth && auth.email) || params.acteurEmail || "");
+    journalSheet_().appendRow([now(), email, String(params.acteurNom || ""), (auth && auth.role) || "", action, JOURNAL_ACTIONS[action], journalCible_(params), journalDetail_(params)]);
+  } catch (e) { console.error("journal modifs : " + e.message); }
+}
+function journalPurger_() {
+  const sh = journalSheet_(), n = sh.getLastRow() - 1;
+  if (n > CONFIG.JOURNAL_MAX_LIGNES) sh.deleteRows(2, 5000);
+}
+
+function getJournalModifs(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur");
+  const sh = journalSheet_();
+  const total = Math.max(sh.getLastRow() - 1, 0);
+  const lus = Math.min(total, 4000);
+  const v = lus ? sh.getRange(sh.getLastRow() - lus + 1, 1, lus, 8).getValues() : [];
+  const d0 = String(params.dateDebut || ""), d1 = String(params.dateFin || ""), em = String(params.email || "").toLowerCase(), ac = String(params.filtreAction || ""), q = String(params.q || "").toLowerCase();
+  const vus = {}, utilisateurs = {}, actions = {};
+  const lignes = [];
+  for (let i = v.length - 1; i >= 0; i--) {
+    const r = v[i], ts = iso_(r[0]) || String(r[0]);
+    const jour = dakarJour_(Date.parse(ts));
+    const email = String(r[1]).toLowerCase();
+    utilisateurs[email] = r[2] || email; actions[r[4]] = r[5];
+    if ((d0 && jour < d0) || (d1 && jour > d1) || (em && email !== em) || (ac && r[4] !== ac)) continue;
+    if (q && (String(r[5]) + " " + r[6] + " " + r[7] + " " + r[2]).toLowerCase().indexOf(q) === -1) continue;
+    if (lignes.length < 500) lignes.push({ at: ts, email: r[1], nom: r[2], role: r[3], action: r[4], libelle: r[5], cible: r[6], detail: r[7] });
+  }
+  return { ok: true, lignes: lignes, total: total, tronque: total > lus, utilisateurs: Object.keys(utilisateurs).map(function(e) { return { email: e, nom: utilisateurs[e] }; }),
+    actions: Object.keys(actions).map(function(a) { return { action: a, libelle: actions[a] }; }) };
+}
+
+// ── Sauvegardes et restauration ──────────────────────────────────────────────────────
+
+const PREFIXE_SAUV_AUTO = "DMC Livraisons — sauvegarde ";
+const PREFIXE_SAUV_MANUELLE = "DMC Livraisons — copie manuelle ";
+const PREFIXE_SAUV_AVANT = "DMC Livraisons — avant restauration ";
+
+function sauvegardesDossier_() { return sousDossier_(getPhotosRootFolder_(), "SAUVEGARDES"); }
+function sauvegardeType_(nom) { return nom.indexOf(PREFIXE_SAUV_AUTO) === 0 ? "auto" : nom.indexOf(PREFIXE_SAUV_MANUELLE) === 0 ? "manuelle" : nom.indexOf(PREFIXE_SAUV_AVANT) === 0 ? "avant_restauration" : ""; }
+function sauvegardesListe_() {
+  const it = sauvegardesDossier_().getFiles(), l = [];
+  while (it.hasNext()) {
+    const f = it.next(), nom = f.getName(), type = sauvegardeType_(nom);
+    if (type) l.push({ id: f.getId(), nom: nom, type: type, at: f.getDateCreated().toISOString(), url: f.getUrl() });
+  }
+  l.sort(function(a, b) { return b.at.localeCompare(a.at); });
+  return l;
+}
+function sauvegardeAdmin_(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur");
+  return u;
+}
+function getSauvegardes(params) {
+  sauvegardeAdmin_(params);
+  const liste = sauvegardesListe_();
+  const decl = ScriptApp.getProjectTriggers().some(function(t) { return t.getHandlerFunction() === "sauvegardeQuotidienne"; });
+  return { ok: true, sauvegardes: liste.slice(0, 60), garder: CONFIG.SAUVEGARDES_GARDER, quotidienneActive: decl, derniereAuto: (liste.filter(function(s) { return s.type === "auto"; })[0] || {}).at || null };
+}
+function copieSauvegarde_(prefixe, suffixe) {
+  const h = Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM-dd HH'h'mm");
+  const nom = prefixe + h + (suffixe || "");
+  const f = DriveApp.getFileById(CONFIG.SPREADSHEET_ID).makeCopy(nom, sauvegardesDossier_());
+  // on ne garde qu'un nombre raisonnable de copies manuelles / d'avant restauration
+  [PREFIXE_SAUV_MANUELLE, PREFIXE_SAUV_AVANT].forEach(function(px) {
+    const l = sauvegardesListe_().filter(function(s) { return s.nom.indexOf(px) === 0; });
+    l.slice(CONFIG.COPIES_MANUELLES_GARDER).forEach(function(s) { try { DriveApp.getFileById(s.id).setTrashed(true); } catch (e) { /* déjà supprimée */ } });
+  });
+  return { id: f.getId(), nom: nom };
+}
+function creerSauvegarde(params) {
+  sauvegardeAdmin_(params);
+  const c = copieSauvegarde_(PREFIXE_SAUV_MANUELLE);
+  return { ok: true, id: c.id, nom: c.nom };
+}
+function feuilleRestaurable_(nom) { return !!nom && !/^GPS_/i.test(nom) && !/^SESSIONS_REFUS$/i.test(nom) && !/^JOURNAL_MODIFS$/i.test(nom) && !/^AVANT_/i.test(nom); }
+function sauvegardeVerifier_(id) {
+  const s = sauvegardesListe_().filter(function(x) { return x.id === String(id || ""); })[0];
+  if (!s) throw new Error("Cette sauvegarde est introuvable (elle a peut-être été supprimée)");
+  return s;
+}
+function getSauvegardeApercu(params) {
+  sauvegardeAdmin_(params);
+  const s = sauvegardeVerifier_(params.id);
+  const bak = SpreadsheetApp.openById(s.id), live = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const feuilles = bak.getSheets().map(function(sh) { return sh.getName(); }).filter(feuilleRestaurable_).map(function(nom) {
+    const b = bak.getSheetByName(nom), l = live.getSheetByName(nom);
+    return { nom: nom, lignesSauvegarde: Math.max(b.getLastRow() - 1, 0), lignesActuelles: l ? Math.max(l.getLastRow() - 1, 0) : null };
+  });
+  return { ok: true, sauvegarde: s, feuilles: feuilles };
+}
+/** Remplace le CONTENU d'une seule feuille par celui de la sauvegarde. Une copie complète « avant restauration » est faite d'abord. */
+function restaurerSauvegarde(params) {
+  sauvegardeAdmin_(params);
+  if (String(params.confirmation || "") !== "RESTAURER") throw new Error("Tapez RESTAURER pour confirmer");
+  const nom = String(params.feuille || "");
+  if (!feuilleRestaurable_(nom)) throw new Error("Cette feuille ne peut pas être restaurée depuis l'application");
+  const s = sauvegardeVerifier_(params.id);
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const bak = SpreadsheetApp.openById(s.id).getSheetByName(nom);
+    if (!bak) throw new Error("La feuille « " + nom + " » n'existe pas dans cette sauvegarde");
+    const live = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(nom);
+    if (!live) throw new Error("La feuille « " + nom + " » n'existe plus dans le classeur actuel : recréez-la d'abord (Initialiser) puis restaurez");
+    const lb = bak.getLastRow(), cb = Math.max(bak.getLastColumn(), 1);
+    const enteteB = lb ? bak.getRange(1, 1, 1, cb).getValues()[0] : [];
+    const cl = Math.max(live.getLastColumn(), 1);
+    const enteteL = live.getLastRow() ? live.getRange(1, 1, 1, cl).getValues()[0] : [];
+    for (let i = 0; i < Math.min(enteteB.length, enteteL.length); i++) {
+      if (String(enteteB[i]) !== String(enteteL[i]) && enteteL[i] !== "" && enteteB[i] !== "") throw new Error("Structure différente (colonne " + (i + 1) + " : « " + enteteB[i] + " » dans la sauvegarde, « " + enteteL[i] + " » aujourd'hui). Restauration refusée pour ne pas abîmer les données.");
+    }
+    const avant = copieSauvegarde_(PREFIXE_SAUV_AVANT, " (" + nom + ")");
+    const donnees = lb > 1 ? bak.getRange(2, 1, lb - 1, cb).getValues() : [];
+    const largeur = Math.max(cl, cb);
+    const lignes = donnees.map(function(r) { while (r.length < largeur) r.push(""); return r; });
+    if (live.getLastRow() > 1) live.getRange(2, 1, live.getLastRow() - 1, Math.max(live.getLastColumn(), 1)).clearContent();
+    if (lignes.length) {
+      if (live.getMaxRows() < lignes.length + 1) live.insertRowsAfter(live.getMaxRows(), lignes.length + 1 - live.getMaxRows());
+      if (live.getMaxColumns() < largeur) live.insertColumnsAfter(live.getMaxColumns(), largeur - live.getMaxColumns());
+      live.getRange(2, 1, lignes.length, largeur).setValues(lignes);
+    }
+    return { ok: true, feuille: nom, lignes: lignes.length, copieAvant: avant.nom };
+  } finally { lock.releaseLock(); }
+}
+
+// ── Alertes sur le téléphone (ntfy) ──────────────────────────────────────────────────
+// Les notifications « application fermée » (Web Push) exigent un service qui signe et chiffre chaque envoi : Apps Script ne le peut pas.
+// ntfy (gratuit, application iPhone/Android) fait ce travail : l'application ntfy s'abonne à un « sujet » secret et reçoit les alertes.
+
+const PUSH_LIBELLES = { GPS_COUPE: "GPS coupé", ARRET_PROLONGE: "Arrêt prolongé", TRAJET_LONG: "Trajet trop long", HORS_ZONE: "Hors zone", BATTERIE: "Batterie faible", JOURNEE_NON_DEMARREE: "Journée non démarrée",
+  VEHICULE: "Problème véhicule", ENTRETIEN: "Entretien à prévoir", RESERVE: "Réserve client", AVIS_NEGATIF: "Avis négatif", KM_INCOHERENT: "Kilométrage incohérent", ACCIDENT: "Accident", SURCHARGE: "Surcharge",
+  PROPRETE: "Propreté", KM_ECART: "Écart de kilométrage", DOCUMENT: "Document à renouveler", CARBURANT: "Carburant suspect", CHECKLIST: "Check-list départ", RDV: "Rendez-vous client", RECLAMATION: "Réclamation client",
+  ATELIER: "Atelier", RETOUR: "Retour de marchandise" };
+const PUSH_TYPES_DEFAUT = ["ACCIDENT", "GPS_COUPE", "VEHICULE", "DOCUMENT", "RECLAMATION", "ATELIER", "RESERVE", "SURCHARGE", "CARBURANT"];
+
+function pushConfig_() {
+  const p = PropertiesService.getScriptProperties();
+  let types = PUSH_TYPES_DEFAUT; try { const t = JSON.parse(p.getProperty("PUSH_TYPES") || "null"); if (Array.isArray(t)) types = t; } catch (e) {}
+  return { actif: p.getProperty("PUSH_ACTIF") === "1", serveur: p.getProperty("PUSH_SERVEUR") || "https://ntfy.sh", topic: p.getProperty("PUSH_TOPIC") || "", contenu: p.getProperty("PUSH_CONTENU") === "complet" ? "complet" : "minimal", types: types };
+}
+function getParamsPush(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const c = pushConfig_();
+  return { ok: true, actif: c.actif, configure: !!c.topic, serveur: c.serveur, topic: u.ROLE === "admin" ? c.topic : (c.topic ? c.topic.substring(0, 4) + "…" : ""), contenu: c.contenu, types: c.types,
+    typesDisponibles: Object.keys(PUSH_LIBELLES).map(function(k) { return { type: k, libelle: PUSH_LIBELLES[k] }; }), peutModifier: u.ROLE === "admin" };
+}
+function setParamsPush(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur");
+  const p = PropertiesService.getScriptProperties();
+  if (params.generer === true || params.generer === "true") {
+    p.setProperty("PUSH_TOPIC", "dmc-" + Utilities.getUuid().replace(/-/g, "").substring(0, 22));
+  } else if (params.topic !== undefined) {
+    const t = String(params.topic).trim();
+    if (t && !/^[A-Za-z0-9_-]{12,64}$/.test(t)) throw new Error("Le sujet doit faire 12 à 64 caractères (lettres, chiffres, - et _). Plus il est long et imprévisible, mieux il est protégé.");
+    p.setProperty("PUSH_TOPIC", t);
+  }
+  if (params.serveur !== undefined && String(params.serveur).trim()) {
+    const s = String(params.serveur).trim().replace(/\/+$/, "");
+    if (!/^https:\/\/[^\s\/]+$/.test(s)) throw new Error("L'adresse du serveur doit commencer par https:// (ex. https://ntfy.sh)");
+    p.setProperty("PUSH_SERVEUR", s);
+  }
+  if (params.contenu !== undefined) p.setProperty("PUSH_CONTENU", params.contenu === "complet" ? "complet" : "minimal");
+  if (Array.isArray(params.types)) p.setProperty("PUSH_TYPES", JSON.stringify(params.types.filter(function(t) { return PUSH_LIBELLES[t]; })));
+  if (params.actif !== undefined) {
+    const veut = params.actif === true || params.actif === "true";
+    if (veut && !p.getProperty("PUSH_TOPIC")) throw new Error("Créez d'abord un sujet (bouton « Générer un sujet »)");
+    p.setProperty("PUSH_ACTIF", veut ? "1" : "0");
+  }
+  return getParamsPush(params);
+}
+function pushEnvoyer_(c, titre, message, lien, priorite) {
+  const r = UrlFetchApp.fetch(c.serveur, { method: "post", contentType: "application/json", muteHttpExceptions: true,
+    payload: JSON.stringify({ topic: c.topic, title: titre, message: message, click: lien, priority: priorite || 3, tags: ["truck"] }) });
+  const code = r.getResponseCode();
+  if (code < 200 || code >= 300) throw new Error("Le serveur d'alertes a répondu " + code);
+}
+function testerPush(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur");
+  const c = pushConfig_();
+  if (!c.topic) throw new Error("Créez d'abord un sujet");
+  pushEnvoyer_(c, "DMC Livraisons — test", "Si vous lisez ceci sur votre téléphone, les alertes fonctionnent.", CONFIG.FRONTEND_URL, 3);
+  return { ok: true };
+}
+/** Appelée par alerteFlotte_ : n'échoue jamais, plafonnée à 12 envois par minute. */
+function pushAlerte_(type, titre, texte, lien) {
+  try {
+    const c = pushConfig_();
+    if (!c.actif || !c.topic || c.types.indexOf(type) === -1) return;
+    const cache = CacheService.getScriptCache(), n = Number(cache.get("push_n") || 0);
+    if (n >= 12) return;
+    cache.put("push_n", String(n + 1), 60);
+    const lib = PUSH_LIBELLES[type] || "Alerte";
+    pushEnvoyer_(c, "DMC Flotte — " + lib, c.contenu === "complet" ? titre + "\n" + texte : "Nouvelle alerte. Ouvrez l'application pour le détail.", lien, (type === "ACCIDENT" || type === "GPS_COUPE") ? 4 : 3);
+  } catch (e) { console.error("push : " + e.message); }
 }

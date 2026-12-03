@@ -37,6 +37,7 @@ import PilotagePage from "@/pages/flotte/Pilotage";
 import PlanificationPage from "@/pages/flotte/Planification";
 import AtelierPage from "@/pages/flotte/Atelier";
 import RetoursPage from "@/pages/flotte/Retours";
+import SecuritePage from "@/pages/flotte/Securite";
 import DepensesPage from "@/pages/flotte/Depenses";
 import CarburantPage from "@/pages/flotte/Carburant";
 import ExportPage from "@/pages/flotte/Export";
@@ -116,6 +117,7 @@ function AppRouter() {
       <Route path="/flotte/planification"   component={PlanificationPage} />
       <Route path="/flotte/atelier"         component={AtelierPage} />
       <Route path="/flotte/retours"         component={RetoursPage} />
+      <Route path="/flotte/securite"        component={SecuritePage} />
       <Route path="/flotte/depenses"        component={DepensesPage} />
       <Route path="/flotte/carburant"       component={CarburantPage} />
       <Route path="/flotte/export"          component={ExportPage} />

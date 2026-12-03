@@ -91,6 +91,7 @@ export const FLOTTE_SOUS_MENU: NavChild[] = [
   { to: "/flotte/kpi",             label: "KPI",             icon: BarChart3,     section: "Suivi" },
   { to: "/flotte/import-nav",      label: "Import NAV",      icon: FileUp,        section: "Gestion" },
   { to: "/flotte/referentiels",    label: "Référentiels",    icon: Database,      section: "Gestion" },
+  { to: "/flotte/securite",        label: "Sécurité & sauvegardes", icon: ShieldCheck, section: "Gestion" },
 ];
 
 export const NAV: NavItem[] = [

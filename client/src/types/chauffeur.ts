@@ -857,3 +857,19 @@ export interface RetourMarchandise {
 }
 export interface RetoursReponse { retours: RetourMarchandise[]; ouverts: number; types: Record<string, string>; motifs: Record<string, string>; statuts: Record<StatutRetour, string>; chauffeurs: { id: string; nom: string }[] }
 export interface RetourInput { acteurEmail: string; type: string; motif: string; description: string; expId?: string; client?: string; reclamationId?: string }
+
+// ─── Lot 5 : sécurité (journal, sauvegardes, alertes téléphone) ───────────────────────────
+
+export interface JournalLigne { at: string; email: string; nom: string; role: string; action: string; libelle: string; cible: string; detail: string }
+export interface JournalReponse { lignes: JournalLigne[]; total: number; tronque: boolean; utilisateurs: { email: string; nom: string }[]; actions: { action: string; libelle: string }[] }
+export interface JournalFiltres { dateDebut?: string; dateFin?: string; email?: string; filtreAction?: string; q?: string }
+
+export interface Sauvegarde { id: string; nom: string; type: "auto" | "manuelle" | "avant_restauration"; at: string; url: string }
+export interface SauvegardesReponse { sauvegardes: Sauvegarde[]; garder: number; quotidienneActive: boolean; derniereAuto: string | null }
+export interface ApercuSauvegarde { sauvegarde: Sauvegarde; feuilles: { nom: string; lignesSauvegarde: number; lignesActuelles: number | null }[] }
+
+export interface ParamsPush {
+  actif: boolean; configure: boolean; serveur: string; topic: string; contenu: "minimal" | "complet"; types: string[];
+  typesDisponibles: { type: string; libelle: string }[]; peutModifier: boolean;
+}
+export interface ParamsPushInput { acteurEmail: string; generer?: boolean; topic?: string; serveur?: string; contenu?: "minimal" | "complet"; types?: string[]; actif?: boolean }
