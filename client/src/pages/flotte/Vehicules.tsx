@@ -11,7 +11,7 @@ import { useFiltres } from "@/lib/useFiltres";
 import { periodeDepuisPreset } from "@/lib/periode";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
-import type { ControleVehicule, VehiculeFlotte } from "@/types/chauffeur";
+import { POINTS_CHECKLIST, type ControleVehicule, type VehiculeFlotte } from "@/types/chauffeur";
 
 const fcfa = (n: number) => `${Math.round(n).toLocaleString("fr-FR")} FCFA`;
 const dateFr = (iso: string) => new Date(iso).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Dakar" });
@@ -121,6 +121,9 @@ function LigneControle({ c }: { c: ControleVehicule }) {
         <div className="flex items-center gap-2 text-xs">
           <span className="text-slate-600">{c.km.toLocaleString("fr-FR")} km · carburant {CARB[c.carburant] ?? c.carburant}</span>
           {c.proprete && <span className={cn("rounded-full px-2 py-0.5 font-medium", c.proprete === "sale" ? "bg-red-100 text-red-800" : c.proprete === "propre" ? "bg-green-100 text-green-800" : "bg-amber-100 text-amber-800")}>{c.proprete === "sale" ? "Sale" : c.proprete === "propre" ? "Propre" : "Correcte"}</span>}
+          {c.checklist && (POINTS_CHECKLIST.filter((x) => c.checklist![x.id] === false).length > 0
+            ? <span className="rounded-full bg-red-100 px-2 py-0.5 font-medium text-red-800">Check-list : {POINTS_CHECKLIST.filter((x) => c.checklist![x.id] === false).map((x) => x.label.split(" (")[0].toLowerCase()).join(", ")} à vérifier</span>
+            : <span className="rounded-full bg-green-100 px-2 py-0.5 font-medium text-green-800">Check-list OK</span>)}
           {c.etat !== "ok" && <span className="rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800">{c.etat === "dommage" ? "Dommage" : "Problème"}</span>}
         </div>
       </button>

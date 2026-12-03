@@ -2,7 +2,7 @@ import type {
   ConformiteLivraison, EtatLivraison, Expedition, PrepareVeille, TypeMouvement, Utilisateur,
   ChauffeurFlotte, ClientLivraisonInterne, MotifRetard, MotifRetardFlotte, PhotoChargement,
 } from "@/types/domain";
-import type { Accident, AlerteFlotte, Chargement, ControleVehicule, EtatVehicule, NiveauCarburant, Proprete, StatutMission } from "@/types/chauffeur";
+import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DocumentFlotte, EtatVehicule, NiveauCarburant, Proprete, StatutMission } from "@/types/chauffeur";
 import type { NonConformite } from "@/api/appsScript";
 import { CLE_ETAT_DEMO } from "./mode";
 import {
@@ -56,7 +56,7 @@ export interface ExpD extends Expedition {
   showroomMode?: "pieton" | "vehicule";
 }
 
-export interface PleinD { chauffeurId: string; plaque: string; date: string; litres: number; montant: number; km: number }
+export interface PleinD { chauffeurId: string; plaque: string; date: string; at: string; litres: number; montant: number; km: number }
 export interface JourneeD { debut: string | null; fin: string | null; kmReel: number | null }
 export interface VehiculeParam { libelle: string; intervalleKm: number | null; dernierEntretienKm: number | null; dernierEntretienDate: string | null; compteurKm: number; capaciteT: number | null }
 export interface GpsD { lat: number; lon: number; at: string; batterie: number; coupe: boolean }
@@ -64,7 +64,7 @@ export interface GpsD { lat: number; lon: number; at: string; batterie: number; 
 export interface AvisD { note: number; commentaire: string; at: string }
 
 export interface Etat {
-  v: 2;
+  v: 3;
   genereLe: number;
   jour: string;
   seq: number;
@@ -87,6 +87,7 @@ export interface Etat {
   liensRevoques: string[];
   chargements: Chargement[];
   accidents: Accident[];
+  documents: DocumentFlotte[];
   /** Destinataires du rapport quotidien (vide = responsable des chauffeurs, coordinateur, administrateur) */
   rapportDest: string[];
 }
@@ -527,6 +528,7 @@ export function construireEtat(now: number = Date.now()): Etat {
   CHAUFFEURS.forEach((ch, i) => {
     const base = 61000 + i * 17350;
     let km = base;
+    let kmPlein = base;
     for (let d = 13; d >= 0; d--) {
       const jour = minuit - d * J;
       const roule = d === 0 ? ch.id !== "CH-06" : r.chance(0.78) && !(d % 7 === 6);
@@ -539,7 +541,7 @@ export function construireEtat(now: number = Date.now()): Etat {
       controles.push({
         id: `CTRL-${ch.id}-${d}-d`, chauffeur: ch.nom, plaque: ch.plaque, date: jourDe(jour), type: "depart", at: iso(jour + (7 + r.next()) * 3600000),
         km, carburant: carb[r.int(0, 3)], etat, remarque: etat === "dommage" ? "Rayure sur l'aile avant droite" : "", fichiers: photosEtat(`${ch.id}-${d}-d`), fichiersCompteur: [`CPT-${ch.id}-${d}-d`],
-        proprete: d === 0 ? "correcte" : propre(), lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
+        proprete: d === 0 ? "correcte" : propre(), checklist: checklistDemo(ch.id, d), lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
       });
       km += parcouru;
       if (d > 0) {
@@ -548,7 +550,7 @@ export function construireEtat(now: number = Date.now()): Etat {
         controles.push({
           id: `CTRL-${ch.id}-${d}-r`, chauffeur: ch.nom, plaque: ch.plaque, date: jourDe(jour), type: "retour", at: iso(jour + heureRetour * 3600000),
           km, carburant: carb[r.int(1, 3)], etat: "ok", remarque: "", fichiers: photosEtat(`${ch.id}-${d}-r`), fichiersCompteur: [`CPT-${ch.id}-${d}-r`],
-          proprete: d === 1 && ch.id === "CH-04" ? "sale" : propre(), lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
+          proprete: d === 1 && ch.id === "CH-04" ? "sale" : propre(), checklist: null, lat: siteDeChauffeur(ch.id).lat, lon: siteDeChauffeur(ch.id).lon,
         });
       }
       // Tonnage déclaré avant la tournée (camions pleins en général, quelques camions sous-remplis)
@@ -561,9 +563,15 @@ export function construireEtat(now: number = Date.now()): Etat {
           capaciteT: cap, tonnageT: t, tauxPct: Math.round((t / cap) * 1000) / 10, nbLivraisons: r2.int(2, 4), remarque: "", fichier: r2.chance(0.4) ? `TKT-${ch.id}-${d}` : "", par: ch.nom,
         });
       }
-      if (r.chance(0.2) || (d === 0 && ch.id === "CH-02")) {
-        const litres = r.int(35, 70);
-        pleins.push({ chauffeurId: ch.id, plaque: ch.plaque, date: jourDe(jour), litres, montant: litres * 755, km });
+      if (r.chance(0.2) || (d === 0 && ch.id === "CH-02") || (d === 1 && ch.id === "CH-04")) {
+        r.int(35, 70); // conserve l'enchaînement du flux aléatoire principal
+        const depuis = Math.max(km - kmPlein, 1);
+        let litres = Math.max(22, Math.round(depuis * (0.255 + r2.next() * 0.03)));
+        if (d === 1 && ch.id === "CH-04") litres = Math.round(depuis * 0.5); // consommation anormale (démo)
+        const at = jour + (8 + r2.next()) * 3600000;
+        pleins.push({ chauffeurId: ch.id, plaque: ch.plaque, date: jourDe(jour), at: iso(at), litres, montant: litres * (d === 1 && ch.id === "CH-04" ? 755 : 755 + r2.int(-6, 6)), km });
+        if (d === 0 && ch.id === "CH-02") pleins.push({ chauffeurId: ch.id, plaque: ch.plaque, date: jourDe(jour), at: iso(at + 2.5 * 3600000), litres: 30, montant: 30 * 755, km: km + 2 }); // 2e plein sans km (démo)
+        kmPlein = km;
       }
     }
     vehicules[ch.plaque] = {
@@ -636,11 +644,43 @@ export function construireEtat(now: number = Date.now()): Etat {
   });
 
   return {
-    v: 2, genereLe: now, jour: jourDe(now), seq,
+    v: 3, genereLe: now, jour: jourDe(now), seq,
     utilisateurs, chauffeurs: CHAUFFEURS.map(({ prenom: _p, libelleVehicule: _l, ...c }) => c), clients: clientsReferentiel(),
     motifsFlotte: MOTIFS_FLOTTE.slice(), motifs: MOTIFS_RETARD.slice(), pointsClients, vehicules, exps, ncs, journees, controles, pleins,
-    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, rapportDest: [],
+    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [],
   };
+}
+
+// ─── Documents (assurance, visite technique, permis…) ─────────────────────────────────
+
+function checklistDemo(chId: string, d: number): Checklist {
+  const c: Checklist = { pneus: true, feux: true, freins: true, niveaux: true, retros: true, securite: true };
+  if (chId === "CH-03" && d === 0) c.pneus = false;
+  if (chId === "CH-05" && d === 2) c.feux = false;
+  return c;
+}
+
+function documentsDemo(now: number): DocumentFlotte[] {
+  const J_ = 86400000, jourD = (n: number) => new Date(now + n * J_).toLocaleDateString("sv-SE", { timeZone: "Africa/Dakar" });
+  const jours = (iso: string) => Math.round((Date.parse(`${iso}T00:00:00Z`) - Date.parse(`${jourD(0)}T00:00:00Z`)) / J_);
+  const vue = (id: string, cible: "vehicule" | "chauffeur", ref: string, nom: string, type: string, typeLabel: string, numero: string, dans: number, fichier = ""): DocumentFlotte => {
+    const ech = jourD(dans), j = jours(ech);
+    return { id, cible, ref, nom, libelleCible: "", type, typeLabel, numero, echeance: ech, jours: j, statut: j < 0 ? "expire" : j <= 30 ? "bientot" : "ok", fichier, note: "", par: "Mamadou Diallo", maj: new Date(now - 20 * J_).toISOString() };
+  };
+  const docs: DocumentFlotte[] = [];
+  CHAUFFEURS.forEach((ch, i) => {
+    const plan: [string, string, number][] = [["assurance", "Assurance", 120 + i * 37], ["visite_technique", "Visite technique", 90 + i * 29], ["carte_grise", "Carte grise", 900]];
+    plan.forEach(([t, l, dans]) => {
+      let dd = dans;
+      if (ch.id === "CH-03" && t === "visite_technique") dd = -12;      // expirée
+      if (ch.id === "CH-01" && t === "assurance") dd = 6;                // bientôt
+      if (ch.id === "CH-05" && t === "visite_technique") dd = 21;        // bientôt
+      if (ch.id === "CH-06" && t === "carte_grise") return;              // manquante
+      docs.push(vue(`DOC-${ch.id}-${t}`, "vehicule", ch.plaque, ch.plaque, t, l, `${t === "assurance" ? "ASS" : t === "visite_technique" ? "VT" : "CG"}-${2026 + i}-${100 + i * 7}`, dd, `DOC-${ch.id}-${t}`));
+    });
+    if (ch.id !== "CH-04") docs.push(vue(`DOC-${ch.id}-permis`, "chauffeur", ch.id, ch.nom, "permis", "Permis de conduire", `SN-${7400 + i * 113}`, ch.id === "CH-02" ? 25 : 400 + i * 80, `DOC-${ch.id}-permis`));
+  });
+  return docs.sort((a, b) => (a.jours ?? 9999) - (b.jours ?? 9999));
 }
 
 // ─── Persistance ─────────────────────────────────────────────────────────────────
@@ -654,7 +694,7 @@ export function etat(): Etat {
     if (brut) {
       const e = JSON.parse(brut) as Etat;
       // Les dates de la démo sont relatives à aujourd'hui : un autre jour (ou 12 h plus tard), on repart à neuf
-      if (e.v === 2 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
+      if (e.v === 3 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
         enMemoire = e;
         return e;
       }

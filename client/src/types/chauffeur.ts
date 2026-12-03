@@ -156,7 +156,7 @@ export interface ConfigGps {
 export type TypeAlerte =
   | "GPS_COUPE" | "ARRET_PROLONGE" | "TRAJET_LONG" | "HORS_ZONE" | "BATTERIE" | "JOURNEE_NON_DEMARREE"
   | "VEHICULE" | "ENTRETIEN" | "RESERVE" | "AVIS_NEGATIF" | "KM_INCOHERENT"
-  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART";
+  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART" | "DOCUMENT" | "CARBURANT" | "CHECKLIST";
 
 export interface AlerteFlotte {
   at: string;
@@ -171,6 +171,16 @@ export type NiveauCarburant = "plein" | "3/4" | "1/2" | "1/4" | "reserve";
 export type EtatVehicule = "ok" | "dommage" | "probleme";
 export type Proprete = "propre" | "correcte" | "sale";
 export const LIBELLES_PROPRETE: Record<Proprete, string> = { propre: "Propre", correcte: "Correcte", sale: "Sale" };
+/** Points de la check-list de sécurité au départ (mêmes identifiants que CHECKLIST_ITEMS du serveur). */
+export const POINTS_CHECKLIST = [
+  { id: "pneus", label: "Pneus (état, pression)" },
+  { id: "feux", label: "Feux et clignotants" },
+  { id: "freins", label: "Freins" },
+  { id: "niveaux", label: "Niveaux (huile, eau, liquide de frein)" },
+  { id: "retros", label: "Rétroviseurs et pare-brise" },
+  { id: "securite", label: "Équipements de sécurité (extincteur, triangle, gilet)" },
+] as const;
+export type Checklist = Record<string, boolean>;
 export type TypeReserve = "colis_abime" | "manquant" | "refus_partiel" | "autre";
 
 export const LIBELLES_RESERVE: Record<TypeReserve, string> = {
@@ -203,6 +213,8 @@ export interface ControleVehiculeInput {
   /** État du camion : avant, arrière, côtés */
   photos: string[];
   proprete: Proprete;
+  /** Check-list de sécurité (départ uniquement) : true = conforme */
+  checklist?: Checklist;
   position?: { lat: number; lon: number };
 }
 
@@ -270,6 +282,7 @@ export interface ControleVehicule {
   fichiers: string[];
   fichiersCompteur: string[];
   proprete: Proprete | "";
+  checklist: Checklist | null;
   lat: number | null;
   lon: number | null;
 }
@@ -478,4 +491,95 @@ export interface ParamsRapport {
   heure: number;
   journeeNormaleH: number;
   ciblePct: number;
+}
+
+// ─── Lot 1 : documents, carburant, export mensuel ────────────────────────────
+
+export type CibleDocument = "vehicule" | "chauffeur";
+export type StatutDocument = "ok" | "bientot" | "expire" | "inconnu";
+
+export interface DocumentFlotte {
+  id: string;
+  cible: CibleDocument;
+  ref: string;
+  nom: string;
+  libelleCible: string;
+  type: string;
+  typeLabel: string;
+  numero: string;
+  echeance: string | null;
+  jours: number | null;
+  statut: StatutDocument;
+  fichier: string;
+  note: string;
+  par: string;
+  maj: string | null;
+}
+
+export interface DocumentManquant { cible: CibleDocument; ref: string; nom: string; type: string; typeLabel: string }
+
+export interface DocumentsReponse {
+  documents: DocumentFlotte[];
+  manquants: DocumentManquant[];
+  resume: { total: number; expires: number; bientot: number; manquants: number };
+  cibles: { vehicules: { ref: string; libelle: string }[]; chauffeurs: { ref: string; libelle: string }[] };
+  types: Record<CibleDocument, Record<string, string>>;
+  requis: Record<CibleDocument, string[]>;
+}
+
+export interface DocumentInput {
+  acteurEmail: string;
+  id?: string;
+  cible: CibleDocument;
+  ref: string;
+  type: string;
+  echeance: string;
+  numero?: string;
+  note?: string;
+  photo?: string;
+}
+
+export type FlagCarburant = "conso_elevee" | "km_stagnant" | "double_plein" | "prix_anormal";
+
+export interface PleinAnalyse {
+  id: string;
+  ts: number;
+  at: string;
+  date: string;
+  plaque: string;
+  chauffeur: string;
+  litres: number;
+  montant: number;
+  km: number;
+  kmDepuis: number | null;
+  conso: number | null;
+  refConso: number | null;
+  ecartPct: number | null;
+  prixL: number | null;
+  remarque: string;
+  flags: FlagCarburant[];
+}
+
+export interface AnomaliesCarburantReponse {
+  dateDebut: string;
+  dateFin: string;
+  prixRefL: number | null;
+  seuilPct: number;
+  libelles: Record<FlagCarburant, string>;
+  camions: { plaque: string; pleins: number; litres: number; montant: number; anomalies: number; consoMoy: number | null }[];
+  pleins: PleinAnalyse[];
+  anomalies: number;
+}
+
+export interface ExportMensuel {
+  mois: string;
+  debut: string;
+  fin: string;
+  synthese: { livrees: number; echecs: number; reserves: number; km: number; heuresSup: number; litres: number; carburantFcfa: number; tonnageT: number; tauxRemplissagePct: number | null; accidents: number; anomaliesCarburant: number };
+  chauffeurs: Record<string, string | number | null>[];
+  vehicules: Record<string, string | number | null>[];
+  chargements: Chargement[];
+  sousTraitants: Record<string, string | number | null>[];
+  accidents: Accident[];
+  anomaliesCarburant: Record<string, string | number | null>[];
 }

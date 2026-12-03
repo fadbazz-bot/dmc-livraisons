@@ -5,7 +5,7 @@ import { MultiPhotoCapture } from "@/components/MultiPhotoCapture";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/cn";
 import { positionPrecise } from "@/lib/geo";
-import { LIBELLES_PROPRETE, type ControleVehiculeInput, type EtatVehicule, type NiveauCarburant, type PleinInput, type Proprete } from "@/types/chauffeur";
+import { LIBELLES_PROPRETE, POINTS_CHECKLIST, type Checklist, type ControleVehiculeInput, type EtatVehicule, type NiveauCarburant, type PleinInput, type Proprete } from "@/types/chauffeur";
 
 /** Nombre minimal de photos du camion (avant, arrière, côtés) : doit rester égal à CONTROLE_PHOTOS_ETAT_MIN du serveur. */
 const PHOTOS_ETAT_MIN = 2;
@@ -51,6 +51,7 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
   const [photos, setPhotos] = useState<string[]>([]);
   const [photosCompteur, setPhotosCompteur] = useState<string[]>([]);
   const [proprete, setProprete] = useState<Proprete | null>(null);
+  const [checklist, setChecklist] = useState<Checklist>({});
   const [envoi, setEnvoi] = useState(false);
 
   const kmNum = nombre(km);
@@ -63,10 +64,15 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
     if (photosCompteur.length < 1) { toast.error("Photographiez le tableau de bord (compteur kilométrique)."); return; }
     if (photos.length < PHOTOS_ETAT_MIN) { toast.error(`Prenez au moins ${PHOTOS_ETAT_MIN} photos du camion (avant, arrière, côtés).`); return; }
     if (!proprete) { toast.error("Indiquez la propreté du camion."); return; }
+    const koCl = POINTS_CHECKLIST.filter((p) => checklist[p.id] === false);
+    if (type === "depart") {
+      if (POINTS_CHECKLIST.some((p) => checklist[p.id] === undefined)) { toast.error("Répondez à tous les points de la check-list de sécurité."); return; }
+      if (koCl.length && remarque.trim().length < 5) { toast.error("Précisez dans la remarque ce qui ne va pas sur la check-list."); return; }
+    }
     setEnvoi(true);
     let position: { lat: number; lon: number } | undefined;
     try { const p = await positionPrecise(6000, 200); position = { lat: p.lat, lon: p.lon }; } catch { /* facultatif */ }
-    const ok = await onValider({ type, km: Math.round(kmNum), carburant, etat, remarque: remarque.trim(), photos, photosCompteur, proprete, position });
+    const ok = await onValider({ type, km: Math.round(kmNum), carburant, etat, remarque: remarque.trim(), photos, photosCompteur, proprete, ...(type === "depart" ? { checklist } : {}), position });
     if (!ok) setEnvoi(false);
   }
 
@@ -117,6 +123,25 @@ export function ModaleControleVehicule({ type, plaque, dernierKm, onClose, onPas
             ))}
           </div>
         </div>
+        {type === "depart" && (
+          <div>
+            <span className="label">Check-list de sécurité</span>
+            <div className="mt-1 divide-y divide-slate-100 rounded-ctl border border-slate-200">
+              {POINTS_CHECKLIST.map((p) => (
+                <div key={p.id} className="flex items-center justify-between gap-2 px-3 py-2">
+                  <span className="text-sm text-slate-700">{p.label}</span>
+                  <div className="flex shrink-0 gap-1">
+                    <button type="button" onClick={() => setChecklist((c) => ({ ...c, [p.id]: true }))} className={cn("rounded-ctl border px-3 py-1.5 text-sm font-medium", checklist[p.id] === true ? "border-green-600 bg-green-50 text-green-900" : "border-slate-200 text-slate-500")}>OK</button>
+                    <button type="button" onClick={() => setChecklist((c) => ({ ...c, [p.id]: false }))} className={cn("rounded-ctl border px-3 py-1.5 text-sm font-medium", checklist[p.id] === false ? "border-red-600 bg-red-50 text-red-900" : "border-slate-200 text-slate-500")}>À vérifier</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+            {POINTS_CHECKLIST.some((p) => checklist[p.id] === false) && etat === "ok" && (
+              <textarea className="input mt-2 w-full" rows={2} value={remarque} onChange={(e) => setRemarque(e.target.value)} placeholder="Précisez ce qui ne va pas (le responsable sera prévenu)…" />
+            )}
+          </div>
+        )}
         <div>
           <span className="label">État du véhicule</span>
           <div className="mt-1 grid gap-1.5">

@@ -9,7 +9,7 @@ import type {
 import type {
   FlotteLiveReponse, KpiChauffeur, MissionResume, MissionsChauffeurReponse, PreuveLivraison, StatutMission, SuiviClientReponse,
   TrajetChauffeurReponse, VehiculeFlotte, LienSuivi, TourneeOptimale, RapportQuotidien, LigneRapportChauffeur, IncidentRapport, ControleResume,
-  Chargement, ResumeChargements, Accident,
+  Chargement, ResumeChargements, Accident, DocumentFlotte, DocumentsReponse, PleinAnalyse, FlagCarburant, AnomaliesCarburantReponse, ExportMensuel, Checklist,
 } from "@/types/chauffeur";
 import { LIBELLES_RESERVE } from "@/types/chauffeur";
 import type { FriseLivraison, NonConformite } from "@/api/appsScript";
@@ -491,6 +491,129 @@ function rapportQuotidien(dateIn?: string): RapportQuotidien {
     },
     chauffeurs: lignes, sousTraitants: chg.filter((c) => c.type === "sous_traitant"),
     restantes: restantes.map((e) => ({ expId: e.id, client: e.nomClient, chauffeur: e.chauffeur ?? "Non attribuée" })), incidents, ciblePct: CIBLE_REMPLISSAGE, journeeNormaleH: JOURNEE_NORMALE_H,
+  };
+}
+
+// ─── Lot 1 : carburant suspect, documents, export mensuel ───────────────────────────────
+
+const LIBELLES_FLAGS: Record<FlagCarburant, string> = { conso_elevee: "Consommation élevée", km_stagnant: "Litres achetés sans km parcourus", double_plein: "Deux pleins à moins de 6 h", prix_anormal: "Prix du litre inhabituel" };
+
+function analysePleins(): PleinAnalyse[] {
+  const s = etat();
+  const tous: PleinAnalyse[] = s.pleins.map((p, i) => {
+    const ch = s.chauffeurs.find((c) => c.id === p.chauffeurId);
+    return { id: `PL-${i}`, ts: Date.parse(p.at), at: p.at, date: p.date, plaque: p.plaque, chauffeur: ch?.nom ?? "", litres: p.litres, montant: p.montant, km: p.km, kmDepuis: null, conso: null, refConso: null, ecartPct: null,
+      prixL: p.litres > 0 && p.montant > 0 ? Math.round(p.montant / p.litres) : null, remarque: "", flags: [] };
+  });
+  const prixRef = mediane(tous.filter((p) => p.prixL).map((p) => p.montant / p.litres));
+  const parPlaque = new Map<string, PleinAnalyse[]>();
+  tous.forEach((p) => parPlaque.set(p.plaque, [...(parPlaque.get(p.plaque) ?? []), p]));
+  parPlaque.forEach((l) => {
+    l.sort((a, b) => a.ts - b.ts);
+    l.forEach((p, i) => {
+      if (i === 0) return;
+      p.kmDepuis = p.km - l[i - 1].km;
+      if (p.kmDepuis >= 5) p.conso = Math.round((p.litres / p.kmDepuis) * 1000) / 10;
+      if (p.kmDepuis < 5 && p.litres >= 10) p.flags.push("km_stagnant");
+      if (p.ts - l[i - 1].ts < 6 * 3600000) p.flags.push("double_plein");
+    });
+    l.forEach((p, i) => {
+      if (p.conso === null) return;
+      const autres = l.filter((q, j) => j !== i && q.conso !== null).map((q) => q.conso as number);
+      if (autres.length >= 3) {
+        p.refConso = Math.round((mediane(autres) as number) * 10) / 10;
+        p.ecartPct = Math.round((p.conso / p.refConso - 1) * 100);
+        if (p.ecartPct > 30) p.flags.push("conso_elevee");
+      }
+    });
+  });
+  tous.forEach((p) => { if (prixRef && p.prixL && Math.abs((p.prixL / prixRef - 1) * 100) > 25) p.flags.push("prix_anormal"); });
+  return tous;
+}
+
+function anomaliesCarburant(p: any): AnomaliesCarburantReponse {
+  const fin = p.dateFin || aujourdhui(), debut = p.dateDebut || jourDe(Date.parse(fin) - 29 * J);
+  const periode = analysePleins().filter((x) => dansPeriode(x.date, debut, fin)).sort((a, b) => b.ts - a.ts);
+  const par = new Map<string, { plaque: string; pleins: number; litres: number; montant: number; anomalies: number; consos: number[] }>();
+  periode.forEach((x) => {
+    const o = par.get(x.plaque) ?? { plaque: x.plaque, pleins: 0, litres: 0, montant: 0, anomalies: 0, consos: [] };
+    o.pleins++; o.litres += x.litres; o.montant += x.montant; if (x.flags.length) o.anomalies++; if (x.conso !== null) o.consos.push(x.conso);
+    par.set(x.plaque, o);
+  });
+  const prix = mediane(analysePleins().filter((x) => x.prixL).map((x) => x.montant / x.litres));
+  return {
+    dateDebut: debut, dateFin: fin, prixRefL: prix ? Math.round(prix) : null, seuilPct: 30, libelles: LIBELLES_FLAGS,
+    camions: [...par.values()].map((o) => ({ plaque: o.plaque, pleins: o.pleins, litres: arrondi(o.litres, 1), montant: Math.round(o.montant), anomalies: o.anomalies, consoMoy: o.consos.length ? arrondi(o.consos.reduce((a, b) => a + b, 0) / o.consos.length, 1) : null })).sort((a, b) => b.anomalies - a.anomalies),
+    pleins: periode.slice(0, 300), anomalies: periode.filter((x) => x.flags.length).length,
+  };
+}
+
+const TYPES_DOC: DocumentsReponse["types"] = {
+  vehicule: { assurance: "Assurance", visite_technique: "Visite technique", carte_grise: "Carte grise", vignette: "Vignette / taxe", extincteur: "Extincteur", autre: "Autre document" },
+  chauffeur: { permis: "Permis de conduire", visite_medicale: "Visite médicale", autre: "Autre document" },
+};
+const REQUIS_DOC: DocumentsReponse["requis"] = { vehicule: ["assurance", "visite_technique", "carte_grise"], chauffeur: ["permis"] };
+
+function statutDoc(ech: string): { jours: number; statut: DocumentFlotte["statut"] } {
+  const j = Math.round((Date.parse(`${ech}T00:00:00Z`) - Date.parse(`${aujourdhui()}T00:00:00Z`)) / J);
+  return { jours: j, statut: j < 0 ? "expire" : j <= 30 ? "bientot" : "ok" };
+}
+
+function documentsReponse(): DocumentsReponse {
+  const s = etat();
+  const docs = [...s.documents].sort((a, b) => (a.jours ?? 9999) - (b.jours ?? 9999));
+  const manquants: DocumentsReponse["manquants"] = [];
+  s.chauffeurs.forEach((c) => {
+    REQUIS_DOC.vehicule.forEach((t) => { if (!docs.some((d) => d.cible === "vehicule" && d.ref === c.plaque && d.type === t)) manquants.push({ cible: "vehicule", ref: c.plaque, nom: c.plaque, type: t, typeLabel: TYPES_DOC.vehicule[t] }); });
+    REQUIS_DOC.chauffeur.forEach((t) => { if (!docs.some((d) => d.cible === "chauffeur" && d.ref === c.id && d.type === t)) manquants.push({ cible: "chauffeur", ref: c.id, nom: c.nom, type: t, typeLabel: TYPES_DOC.chauffeur[t] }); });
+  });
+  return {
+    documents: docs, manquants, types: TYPES_DOC, requis: REQUIS_DOC,
+    resume: { total: docs.length, expires: docs.filter((d) => d.statut === "expire").length, bientot: docs.filter((d) => d.statut === "bientot").length, manquants: manquants.length },
+    cibles: { vehicules: s.chauffeurs.map((c) => ({ ref: c.plaque, libelle: `${c.plaque} — ${s.vehicules[c.plaque]?.libelle ?? ""}` })), chauffeurs: s.chauffeurs.map((c) => ({ ref: c.id, libelle: c.nom })) },
+  };
+}
+
+function exportMensuel(p: any): ExportMensuel {
+  const s = etat();
+  const mois: string = /^\d{4}-\d{2}$/.test(String(p.mois || "")) ? p.mois : aujourdhui().substring(0, 7);
+  const dans = (d: string) => d.startsWith(mois);
+  const ctr = s.controles.filter((c) => dans(c.date));
+  const chg = s.chargements.filter((c) => dans(c.date));
+  const an = analysePleins().filter((x) => dans(x.date));
+  const chauffeurs = s.chauffeurs.map((ch) => {
+    const mes = s.exps.filter((e) => e.chauffeurFlotteId === ch.id && e.dateLivraisonPrevue && dans(e.dateLivraisonPrevue));
+    const livrees = mes.filter((e) => e.mission?.statut === "livre").length, echecs = mes.filter((e) => e.mission?.statut === "echec").length;
+    const cc = ctr.filter((c) => c.plaque === ch.plaque), dep = cc.filter((c) => c.type === "depart");
+    const jours = new Set(dep.map((c) => c.date)).size;
+    const hs = cc.filter((c) => c.type === "retour").reduce((a, c) => { const d = dep.find((x) => x.date === c.date); return a + (d ? Math.max(0, (Date.parse(c.at) - Date.parse(d.at)) / 3600000 - 9) : 0); }, 0);
+    const mc = chg.filter((c) => c.type === "interne" && c.plaque === ch.plaque && c.capaciteT);
+    const cap = mc.reduce((a, c) => a + (c.capaciteT ?? 0), 0), ton = mc.reduce((a, c) => a + c.tonnageT, 0);
+    const pp = an.filter((x) => x.plaque === ch.plaque);
+    const kmC = cc.length ? Math.max(...cc.map((c) => c.km)) - Math.min(...cc.map((c) => c.km)) : 0;
+    return { nom: ch.nom, plaque: ch.plaque, joursTravailles: jours, heures: arrondi(jours * 8.6, 1), heuresSup: arrondi(hs, 1), kmGps: kmC, prevues: mes.length, livrees, echecs, reserves: mes.filter((e) => e.mission?.reserves).length, sansBl: 0,
+      tonnageT: arrondi(mc.reduce((a, c) => a + c.tonnageT, 0), 1), tauxRemplissagePct: cap > 0 ? arrondi((ton / cap) * 100, 1) : null, litres: arrondi(pp.reduce((a, x) => a + x.litres, 0), 1), carburantFcfa: Math.round(pp.reduce((a, x) => a + x.montant, 0)),
+      anomaliesCarburant: pp.filter((x) => x.flags.length).length, controlesDepart: dep.length, controlesRetour: cc.filter((c) => c.type === "retour").length, camionSale: cc.filter((c) => c.proprete === "sale").length,
+      checklistKo: dep.filter((c) => c.checklist && Object.values(c.checklist).some((v) => !v)).length, accidents: s.accidents.filter((a) => a.plaque === ch.plaque && dans(a.date)).length };
+  });
+  const veh = vehiculesRapport({ dateDebut: `${mois}-01`, dateFin: `${mois}-31` }).vehicules.map((v) => ({ plaque: v.plaque, libelle: v.libelle, capaciteT: v.capaciteT ?? null, chauffeurs: v.chauffeurs.join(", "), kmGps: v.kmGps, kmCompteur: v.kmCompteur,
+    litres: v.litres, montant: v.montant, consoL100: v.consoL100, coutKm: v.coutKm, entretien: v.entretien.statut, controles: v.controles.departs + v.controles.retours, anomalies: v.controles.anomalies }));
+  const st = new Map<string, { transporteur: string; voyages: number; tonnageT: number; capTot: number; tonCap: number; plaques: string[] }>();
+  chg.filter((c) => c.type === "sous_traitant").forEach((c) => {
+    const o = st.get(c.transporteur) ?? { transporteur: c.transporteur, voyages: 0, tonnageT: 0, capTot: 0, tonCap: 0, plaques: [] };
+    o.voyages++; o.tonnageT += c.tonnageT; if (c.capaciteT) { o.capTot += c.capaciteT; o.tonCap += c.tonnageT; } if (!o.plaques.includes(c.plaque)) o.plaques.push(c.plaque);
+    st.set(c.transporteur, o);
+  });
+  const rc = resumeChargements(chg);
+  const livrees = chauffeurs.reduce((a, c) => a + (c.livrees as number), 0);
+  return {
+    mois, debut: `${mois}-01`, fin: `${mois}-31`,
+    synthese: { livrees, echecs: chauffeurs.reduce((a, c) => a + (c.echecs as number), 0), reserves: chauffeurs.reduce((a, c) => a + (c.reserves as number), 0), km: chauffeurs.reduce((a, c) => a + (c.kmGps as number), 0),
+      heuresSup: arrondi(chauffeurs.reduce((a, c) => a + (c.heuresSup as number), 0), 1), litres: arrondi(an.reduce((a, x) => a + x.litres, 0), 1), carburantFcfa: Math.round(an.reduce((a, x) => a + x.montant, 0)),
+      tonnageT: rc.total.tonnageT, tauxRemplissagePct: rc.total.tauxPct, accidents: s.accidents.filter((a) => dans(a.date)).length, anomaliesCarburant: an.filter((x) => x.flags.length).length },
+    chauffeurs, vehicules: veh, chargements: chg, sousTraitants: [...st.values()].map((o) => ({ transporteur: o.transporteur, voyages: o.voyages, tonnageT: arrondi(o.tonnageT, 1), tauxRemplissagePct: o.capTot > 0 ? arrondi((o.tonCap / o.capTot) * 100, 1) : null, camions: o.plaques.join(", ") })),
+    accidents: s.accidents.filter((a) => dans(a.date)),
+    anomaliesCarburant: an.filter((x) => x.flags.length).map((x) => ({ date: x.date, plaque: x.plaque, chauffeur: x.chauffeur, litres: x.litres, montant: x.montant, km: x.km, conso: x.conso, refConso: x.refConso, anomalies: x.flags.map((f) => LIBELLES_FLAGS[f]).join(" ; ") })),
   };
 }
 
@@ -1034,12 +1157,21 @@ async function traiter(action: string, p: any): Promise<any> {
       if (!cpt.length) throw new Error("Photographiez le tableau de bord (compteur kilométrique)");
       if (etatPh.length < 2) throw new Error("Prenez au moins 2 photos du camion (avant, arrière, côtés)");
       if (!p.proprete) throw new Error("Indiquez la propreté du camion");
+      const POINTS = ["pneus", "feux", "freins", "niveaux", "retros", "securite"];
+      let koCl: string[] = [];
+      if (p.type === "depart") {
+        if (!p.checklist) throw new Error("Remplissez la check-list de sécurité avant le départ");
+        if (POINTS.some((k) => typeof p.checklist[k] !== "boolean")) throw new Error("Répondez à tous les points de la check-list");
+        koCl = POINTS.filter((k) => !p.checklist[k]);
+        if (koCl.length && String(p.remarque || "").trim().length < 5) throw new Error("Précisez dans la remarque ce qui ne va pas");
+      }
       cpt.forEach((d, i) => fichiersMemoire.set(`CPT-${id}-${i}`, d));
       etatPh.forEach((d, i) => fichiersMemoire.set(`ETAT-${id}-${i}`, d));
       s.controles.push({ id, chauffeur: ch.nom, plaque: ch.plaque, date: aujourdhui(), type: p.type, at: iso(now), km: Number(p.km), carburant: p.carburant, etat: p.etat, remarque: p.remarque ?? "",
-        fichiers: etatPh.map((_, i) => `ETAT-${id}-${i}`), fichiersCompteur: cpt.map((_, i) => `CPT-${id}-${i}`), proprete: p.proprete, lat: p.position?.lat ?? null, lon: p.position?.lon ?? null });
+        fichiers: etatPh.map((_, i) => `ETAT-${id}-${i}`), fichiersCompteur: cpt.map((_, i) => `CPT-${id}-${i}`), proprete: p.proprete, checklist: p.type === "depart" ? (p.checklist ?? null) : null, lat: p.position?.lat ?? null, lon: p.position?.lon ?? null });
       s.vehicules[ch.plaque].compteurKm = Math.max(s.vehicules[ch.plaque].compteurKm, Number(p.km));
       if (p.etat !== "ok") s.alertes.unshift({ at: iso(now), type: "VEHICULE", chauffeur: ch.nom, expId: "", titre: `Anomalie véhicule — ${ch.plaque}`, texte: p.remarque || "Anomalie signalée au contrôle." });
+      if (koCl.length) s.alertes.unshift({ at: iso(now), type: "CHECKLIST", chauffeur: ch.nom, expId: "", titre: `Check-list de départ : points à vérifier — ${ch.plaque}`, texte: `${ch.nom} signale : ${koCl.join(", ")} — ${p.remarque}` });
       if (p.proprete === "sale") s.alertes.unshift({ at: iso(now), type: "PROPRETE", chauffeur: ch.nom, expId: "", titre: `Camion sale — ${ch.plaque}`, texte: `${ch.nom} a déclaré le camion sale lors du contrôle.` });
       sauver();
       return { ok: true, id };
@@ -1111,6 +1243,26 @@ async function traiter(action: string, p: any): Promise<any> {
       sauver();
       return { ok: true };
     }
+    case "getDocumentsFlotte": return documentsReponse();
+    case "majDocumentFlotte": {
+      const cible = p.cible as "vehicule" | "chauffeur";
+      if (!TYPES_DOC[cible]) throw new Error("Indiquez s'il s'agit d'un véhicule ou d'un chauffeur");
+      if (!p.ref) throw new Error(cible === "vehicule" ? "Choisissez le véhicule" : "Choisissez le chauffeur");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(p.echeance || ""))) throw new Error("Indiquez la date d'échéance du document");
+      const nom = cible === "vehicule" ? String(p.ref) : s.chauffeurs.find((c) => c.id === p.ref)?.nom ?? "";
+      const st = statutDoc(p.echeance);
+      const id = p.id || prochainId("DOC");
+      if (p.photo) fichiersMemoire.set(`DOC-${id}`, p.photo);
+      const ex = s.documents.find((d) => d.id === id);
+      const doc: DocumentFlotte = { id, cible, ref: p.ref, nom, libelleCible: "", type: p.type, typeLabel: TYPES_DOC[cible][p.type] ?? p.type, numero: p.numero ?? "", echeance: p.echeance, ...st,
+        fichier: p.photo ? `DOC-${id}` : ex?.fichier ?? "", note: p.note ?? "", par: u?.nom ?? "", maj: iso(now) };
+      s.documents = ex ? s.documents.map((d) => (d.id === id ? doc : d)) : [...s.documents, doc];
+      sauver();
+      return { ok: true, id };
+    }
+    case "supprimerDocumentFlotte": { s.documents = s.documents.filter((d) => d.id !== p.id); sauver(); return { ok: true }; }
+    case "getAnomaliesCarburant": return anomaliesCarburant(p);
+    case "getExportMensuel": return exportMensuel(p);
     case "getRapportQuotidien": return rapportQuotidien(p.date);
     case "envoyerRapportQuotidien": return { ok: true, destinataires: p.moiSeulement ? 1 : Math.max(1, s.rapportDest.length || 3) };
     case "getParamsRapport": return { destinataires: s.rapportDest.length ? s.rapportDest : ["mamadou.diallo@demo.dmc", "aminata.kane@demo.dmc", "administrateur@demo.dmc"], personnalise: s.rapportDest.length > 0, heure: 19, journeeNormaleH: 9, ciblePct: 80 };
@@ -1124,7 +1276,9 @@ async function traiter(action: string, p: any): Promise<any> {
     case "chauffeurPlein": {
       const ch = chauffeurParEmail(p.acteurEmail);
       if (!ch) throw new Error("Chauffeur inconnu");
-      s.pleins.push({ chauffeurId: ch.id, plaque: ch.plaque, date: aujourdhui(), litres: Number(p.litres), montant: Number(p.montant), km: Number(p.km) });
+      s.pleins.push({ chauffeurId: ch.id, plaque: ch.plaque, date: aujourdhui(), at: iso(now), litres: Number(p.litres), montant: Number(p.montant), km: Number(p.km) });
+      const nouveau = analysePleins().find((x) => x.plaque === ch.plaque && x.at === iso(now) && x.flags.length);
+      if (nouveau) s.alertes.unshift({ at: iso(now), type: "CARBURANT", chauffeur: ch.nom, expId: "", titre: `Carburant à vérifier — ${ch.plaque}`, texte: `${ch.nom} : plein de ${nouveau.litres} L à ${nouveau.km} km. ${nouveau.flags.map((f) => LIBELLES_FLAGS[f]).join(", ")}.` });
       sauver();
       return { ok: true };
     }
@@ -1223,7 +1377,7 @@ async function traiter(action: string, p: any): Promise<any> {
       const TITRES: [string, string, string][] = [
         ["RES-", "Réserve du client", "#9a3412"], ["ECH-", "Justificatif (échec)", "#1a3a5c"], ["CTRL-", "Contrôle du véhicule", "#1a3a5c"],
         ["CPT-", "Tableau de bord — compteur", "#334155"], ["ETAT-", "État du camion", "#1a3a5c"], ["ACC-", "Photo de l'accident", "#7f1d1d"],
-        ["TKT-", "Ticket de pesée", "#4d7c0f"], ["BLS-", "BL signé par le client", "#0f766e"],
+        ["TKT-", "Ticket de pesée", "#4d7c0f"], ["DOC-", "Document scanné", "#475569"], ["BLS-", "BL signé par le client", "#0f766e"],
       ];
       const t = TITRES.find(([pre]) => id.startsWith(pre));
       return { dataUrl: imagePhoto(t ? t[1] : "Marchandise déchargée", t ? t[2] : "#1a3a5c") };
@@ -1253,9 +1407,9 @@ async function traiter(action: string, p: any): Promise<any> {
     }
     case "getControlesVehicules": return { controles: s.controles.filter((c) => dansPeriode(c.date, p.dateDebut, p.dateFin) && (!p.plaque || c.plaque === p.plaque)).sort((a, b) => b.at.localeCompare(a.at)) };
     case "getKpiChauffeurs": return kpiChauffeurs(p);
-    case "getEtatModuleChauffeur": return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })) };
+    case "getEtatModuleChauffeur": return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "verifierEcheances", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })) };
     case "initialiserModuleChauffeur": return {
-      declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })),
+      declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "verifierEcheances", "sauvegardeQuotidienne", "verifierEntretiens"].map((nom) => ({ nom, actif: true })),
       maps: { ok: true, message: "Google Maps disponible (démonstration)." }, declencheursInstalles: [], erreurDeclencheurs: "", tracesUrl: "",
     };
 

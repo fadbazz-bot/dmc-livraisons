@@ -19,6 +19,8 @@ import {
   Scale,
   Siren,
   FileText,
+  FileCheck2,
+  FileSpreadsheet,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/lib/auth";
@@ -43,6 +45,9 @@ const SECTIONS: FlotteSection[] = [
   { to: "/flotte/vehicules",         label: "Véhicules",      icon: Fuel,           description: "Carburant, km, entretien" },
   { to: "/flotte/chargements",       label: "Chargements",    icon: Scale,          description: "Tonnage et remplissage" },
   { to: "/flotte/accidents",         label: "Accidents",      icon: Siren,          description: "Déclarations des chauffeurs" },
+  { to: "/flotte/documents",         label: "Documents",      icon: FileCheck2,     description: "Assurance, visite technique, permis" },
+  { to: "/flotte/carburant",         label: "Carburant",      icon: Fuel,           description: "Pleins suspects" },
+  { to: "/flotte/export",            label: "Export Excel",   icon: FileSpreadsheet,description: "Export mensuel direction" },
   { to: "/flotte/rapport",           label: "Rapport du jour",icon: FileText,       description: "Rapport quotidien" },
   { to: "/flotte/effectuees",        label: "Effectuées",     icon: CheckCircle2,   description: "Livraisons terminées" },
   { to: "/flotte/non-conformites",   label: "Retards & LOI 10h",icon: AlertTriangle,  description: "Retards & LOI 10h" },

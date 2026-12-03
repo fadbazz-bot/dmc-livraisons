@@ -372,6 +372,11 @@ function handleRequest(e) {
       "envoyerRapportQuotidien":() => envoyerRapportQuotidien(params),
       "getParamsRapport":       () => getParamsRapport(params),
       "setParamsRapport":       () => setParamsRapport(params),
+      "getDocumentsFlotte":     () => getDocumentsFlotte(params),
+      "majDocumentFlotte":      () => majDocumentFlotte(params),
+      "supprimerDocumentFlotte":() => supprimerDocumentFlotte(params),
+      "getAnomaliesCarburant":  () => getAnomaliesCarburant(params),
+      "getExportMensuel":       () => getExportMensuel(params),
       // Import NAV (validation livraison via export comptable)
       "importNavConfirmation":  () => importNavConfirmation(params),
       // Démo flotte interne — préchargement de données réalistes pour présentation
@@ -6626,8 +6631,8 @@ CONFIG.SUIVI_APRES_LIVRAISON_H = 4;    // le lien reste ouvert N heures après l
 CONFIG.SAUVEGARDES_GARDER    = 14;     // nombre de sauvegardes quotidiennes conservées
 CONFIG.FRONTEND_URL          = "https://fadbazz-bot.github.io/dmc-livraisons/";
 
-const COL_CTRL = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, DATE:5, TYPE:6, TS:7, KM:8, CARBURANT:9, ETAT:10, REMARQUE:11, FICHIERS:12, LAT:13, LON:14, CLIENT_ID:15, PROPRETE:16, FICHIERS_COMPTEUR:17 };
-const CTRL_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Date","Type","Ts","Km","Carburant","Etat","Remarque","Fichiers","Lat","Lon","ClientId","Proprete","FichiersCompteur"];
+const COL_CTRL = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, DATE:5, TYPE:6, TS:7, KM:8, CARBURANT:9, ETAT:10, REMARQUE:11, FICHIERS:12, LAT:13, LON:14, CLIENT_ID:15, PROPRETE:16, FICHIERS_COMPTEUR:17, CHECKLIST:18 };
+const CTRL_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Date","Type","Ts","Km","Carburant","Etat","Remarque","Fichiers","Lat","Lon","ClientId","Proprete","FichiersCompteur","Checklist"];
 const COL_PLEIN = { ID:1, CHAUFFEUR_ID:2, CHAUFFEUR_NOM:3, PLAQUE:4, TS:5, LITRES:6, MONTANT:7, KM:8, REMARQUE:9, CLIENT_ID:10 };
 const PLEIN_HEADERS = ["ID","ChauffeurId","Chauffeur","Plaque","Ts","Litres","MontantFCFA","Km","Remarque","ClientId"];
 const COL_VEH = { PLAQUE:1, LIBELLE:2, INTERVALLE_KM:3, DERNIER_KM:4, DERNIER_DATE:5, NOTES:6, CAPACITE_T:7 };
@@ -6667,7 +6672,7 @@ function destinatairesFlotte_() {
 
 const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
   VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
-  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮" };
+  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰" };
 
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {
@@ -6821,6 +6826,7 @@ function chauffeurControleVehicule(params) {
     propre = "";
   }
   if (photos.length > 8) throw new Error("Maximum 8 photos");
+  const cl = checklistValider_(params.checklist, type, nouveau, remarque);
   const sh = ctrlSheet_();
   const clientId = String(params.clientId || "");
   if (clientId && rows_(sh, COL_CTRL).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
@@ -6830,7 +6836,8 @@ function chauffeurControleVehicule(params) {
   photos.forEach(function(d, i) { ids.push(vehiculePhotoSave_(ch, id, d, i + 1, u, "etat")); });
   const pos = params.position || {};
   sh.appendRow([id, ch.ID, ch.NOM, ch.PLAQUE, dakarJour_(), type, now(), km, carb, etat, remarque, ids.join(","),
-    isFinite(+pos.lat) ? +pos.lat : "", isFinite(+pos.lon) ? +pos.lon : "", clientId, propre, idsCompteur.join(",")]);
+    isFinite(+pos.lat) ? +pos.lat : "", isFinite(+pos.lon) ? +pos.lon : "", clientId, propre, idsCompteur.join(","), cl.texte]);
+  if (cl.ko.length) alerteFlotte_("chk_" + id, "CHECKLIST", "Check-list de départ : points à vérifier — " + ch.PLAQUE, ch.NOM + " signale : " + cl.ko.map(function(k) { return CHECKLIST_ITEMS[k]; }).join(", ") + (remarque ? " — " + remarque : "") + ".", { chauffeurId: ch.ID, ttl: 21600 });
   if (etat !== "ok") alerteFlotte_("veh_" + id, "VEHICULE", (etat === "dommage" ? "Dommage" : "Problème") + " signalé — " + ch.PLAQUE, ch.NOM + " (" + ch.PLAQUE + ", contrôle " + type + ") : " + remarque, { chauffeurId: ch.ID, ttl: 21600 });
   if (propre === "sale") alerteFlotte_("sale_" + id, "PROPRETE", "Camion sale — " + ch.PLAQUE, ch.NOM + " a déclaré le camion sale lors du contrôle " + (type === "depart" ? "de départ" : "de retour") + ".", { chauffeurId: ch.ID, ttl: 21600 });
   if (dernier > 0 && km < dernier - 5) alerteFlotte_("km_" + id, "KM_INCOHERENT", "Kilométrage incohérent — " + ch.PLAQUE, ch.NOM + " a saisi " + km + " km alors que le dernier relevé de " + ch.PLAQUE + " est " + dernier + " km.", { chauffeurId: ch.ID, ttl: 21600 });
@@ -6862,7 +6869,9 @@ function chauffeurPlein(params) {
   if (!isFinite(km) || km <= 0) throw new Error("Indiquez le kilométrage du compteur");
   const sh = pleinSheet_(), clientId = String(params.clientId || "");
   if (clientId && rows_(sh, COL_PLEIN).some(function(x) { return x.CLIENT_ID === clientId; })) return { ok: true, doublon: true };
-  sh.appendRow([genId(), ch.ID, ch.NOM, ch.PLAQUE, now(), litres, montant, km, String(params.remarque || "").substring(0, 200), clientId]);
+  const pid = genId();
+  sh.appendRow([pid, ch.ID, ch.NOM, ch.PLAQUE, now(), litres, montant, km, String(params.remarque || "").substring(0, 200), clientId]);
+  try { carburantVerifierPlein_(String(ch.PLAQUE).toUpperCase(), pid, ch.ID); } catch (e) { console.error("carburant : " + e.message); }
   return { ok: true };
 }
 
@@ -6951,7 +6960,7 @@ function getControlesVehicules(params) {
   const l = rows_(ctrlSheet_(), COL_CTRL).filter(function(c) { const d = toIsoDate_(c.DATE); return d >= debut && d <= fin && (!params.plaque || String(c.PLAQUE).toUpperCase() === String(params.plaque).toUpperCase()); })
     .sort(function(a, b) { return new Date(b.TS).getTime() - new Date(a.TS).getTime(); }).slice(0, 200);
   return { ok: true, controles: l.map(function(c) { return { id: c.ID, chauffeur: c.CHAUFFEUR_NOM, plaque: c.PLAQUE, date: toIsoDate_(c.DATE), type: c.TYPE, at: iso_(c.TS), km: Number(c.KM), carburant: c.CARBURANT, etat: c.ETAT, remarque: c.REMARQUE,
-    fichiers: String(c.FICHIERS || "").split(",").filter(Boolean), fichiersCompteur: String(c.FICHIERS_COMPTEUR || "").split(",").filter(Boolean), proprete: c.PROPRETE || "",
+    fichiers: String(c.FICHIERS || "").split(",").filter(Boolean), fichiersCompteur: String(c.FICHIERS_COMPTEUR || "").split(",").filter(Boolean), proprete: c.PROPRETE || "", checklist: checklistVue_(c.CHECKLIST),
     lat: c.LAT === "" ? null : Number(c.LAT), lon: c.LON === "" ? null : Number(c.LON) }; }) };
 }
 
@@ -7243,6 +7252,7 @@ function installerDeclencheurs_() {
     { f: "surveillerChauffeurs", c: function(b) { return b.timeBased().everyMinutes(5); } },
     { f: "rapportHebdo", c: function(b) { return b.timeBased().onWeekDay(ScriptApp.WeekDay.MONDAY).atHour(7); } },
     { f: "rapportQuotidien", c: function(b) { return b.timeBased().everyDays(1).atHour(CONFIG.RAPPORT_HEURE); } },
+    { f: "verifierEcheances", c: function(b) { return b.timeBased().everyDays(1).atHour(6); } },
     { f: "sauvegardeQuotidienne", c: function(b) { return b.timeBased().everyDays(1).atHour(2); } },
     { f: "gpsNettoyer", c: function(b) { return b.timeBased().everyDays(1).atHour(3); } },
   ];
@@ -7254,14 +7264,14 @@ function installerDeclencheurs_() {
 
 function etatModuleChauffeur_() {
   const t = ScriptApp.getProjectTriggers().map(function(x) { return x.getHandlerFunction(); });
-  return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "sauvegardeQuotidienne", "gpsNettoyer"].map(function(f) { return { nom: f, actif: t.indexOf(f) !== -1 }; }) };
+  return { declencheurs: ["surveillerChauffeurs", "rapportHebdo", "rapportQuotidien", "verifierEcheances", "sauvegardeQuotidienne", "gpsNettoyer"].map(function(f) { return { nom: f, actif: t.indexOf(f) !== -1 }; }) };
 }
 
 /** Bouton « Initialiser » (admin) : crée les feuilles, installe les déclencheurs, teste Google Maps. */
 function initialiserModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
-  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_();
+  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_();
   gpsCle_(); gpsClasseur_(); chauffeursCodes_();
   let maps = { ok: false, message: "" };
   try {
@@ -7638,6 +7648,251 @@ function envoyerRapportQuotidien(params) {
   const u = flotteAutorise_(params.acteurEmail);
   const d = rapportQuotidienDonnees_(params.date ? toIsoDate_(params.date) : dakarJour_());
   return rapportQuotidienEnvoyer_(d, params.moiSeulement ? [String(u.EMAIL).toLowerCase()] : destinatairesRapport_());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MODULE FLOTTE IV — documents et échéances, check-list de départ, carburant anormal, export mensuel
+// ═══════════════════════════════════════════════════════════════════════════════
+
+CONFIG.DOC_ALERTE_JOURS      = [30, 15, 7, 3, 1, 0];   // alertes d'échéance de document (jours restants)
+CONFIG.CONSO_ECART_PCT       = 30;     // consommation de ce plein supérieure de x % à la référence du camion = anomalie
+CONFIG.CONSO_MIN_RELEVES     = 3;      // nombre minimum de pleins précédents pour calculer une référence
+CONFIG.PRIX_ECART_PCT        = 25;     // prix du litre éloigné de x % de la médiane = anomalie
+CONFIG.CHECKLIST_OBLIGATOIRE = true;   // check-list de sécurité obligatoire au contrôle de départ
+
+const CHECKLIST_ITEMS = { pneus: "Pneus (état, pression)", feux: "Feux et clignotants", freins: "Freins", niveaux: "Niveaux (huile, eau, liquide de frein)",
+  retros: "Rétroviseurs et pare-brise", securite: "Équipements de sécurité (extincteur, triangle, gilet)" };
+
+const COL_DOC = { ID:1, CIBLE:2, REF:3, NOM:4, TYPE:5, NUMERO:6, ECHEANCE:7, FICHIER:8, NOTE:9, PAR:10, MAJ:11 };
+const DOC_HEADERS = ["ID","Cible","Ref","Nom","Type","Numero","Echeance","Fichier","Note","Par","Maj"];
+const DOC_TYPES = {
+  vehicule: { assurance: "Assurance", visite_technique: "Visite technique", carte_grise: "Carte grise", vignette: "Vignette / taxe", extincteur: "Extincteur", autre: "Autre document" },
+  chauffeur: { permis: "Permis de conduire", visite_medicale: "Visite médicale", autre: "Autre document" },
+};
+const DOC_REQUIS = { vehicule: ["assurance", "visite_technique", "carte_grise"], chauffeur: ["permis"] };
+function docSheet_() { return chauffeurFeuille_("DOCUMENTS_FLOTTE", DOC_HEADERS, [7]); }
+
+function joursEntre_(isoA, isoB) { return Math.round((Date.parse(isoB + "T00:00:00Z") - Date.parse(isoA + "T00:00:00Z")) / 86400000); }
+function docVue_(r, nomsChauffeurs) {
+  const ech = toIsoDate_(r.ECHEANCE), j = ech ? joursEntre_(dakarJour_(), ech) : null;
+  const nom = r.CIBLE === "chauffeur" ? (nomsChauffeurs[r.REF] || r.NOM || "") : r.REF;
+  return { id: r.ID, cible: r.CIBLE, ref: r.REF, nom: nom, libelleCible: r.CIBLE === "vehicule" ? (r.NOM || "") : "", type: r.TYPE, typeLabel: (DOC_TYPES[r.CIBLE] || {})[r.TYPE] || r.TYPE,
+    numero: r.NUMERO || "", echeance: ech || null, jours: j, statut: j === null ? "inconnu" : j < 0 ? "expire" : j <= 30 ? "bientot" : "ok", fichier: r.FICHIER || "", note: r.NOTE || "", par: r.PAR || "", maj: iso_(r.MAJ) };
+}
+function plaquesFlotte_() {
+  const p = []; chauffeursCodes_().filter(actifChauffeur_).forEach(function(c) { const x = String(c.PLAQUE || "").toUpperCase(); if (x && p.indexOf(x) === -1) p.push(x); });
+  rows_(vehSheet_(), COL_VEH).forEach(function(v) { const x = String(v.PLAQUE).toUpperCase(); if (x && p.indexOf(x) === -1) p.push(x); });
+  return p;
+}
+
+function getDocumentsFlotte(params) {
+  flotteAutorise_(params.acteurEmail);
+  const chs = chauffeursCodes_().filter(actifChauffeur_), noms = {}; chs.forEach(function(c) { noms[c.ID] = c.NOM; });
+  const docs = rows_(docSheet_(), COL_DOC).map(function(r) { return docVue_(r, noms); });
+  docs.sort(function(a, b) { return (a.jours === null ? 9999 : a.jours) - (b.jours === null ? 9999 : b.jours); });
+  const manquants = [];
+  plaquesFlotte_().forEach(function(p) {
+    DOC_REQUIS.vehicule.forEach(function(t) { if (!docs.some(function(d) { return d.cible === "vehicule" && d.ref === p && d.type === t; })) manquants.push({ cible: "vehicule", ref: p, nom: p, type: t, typeLabel: DOC_TYPES.vehicule[t] }); });
+  });
+  chs.forEach(function(c) {
+    DOC_REQUIS.chauffeur.forEach(function(t) { if (!docs.some(function(d) { return d.cible === "chauffeur" && d.ref === c.ID && d.type === t; })) manquants.push({ cible: "chauffeur", ref: c.ID, nom: c.NOM, type: t, typeLabel: DOC_TYPES.chauffeur[t] }); });
+  });
+  return { ok: true, documents: docs, manquants: manquants,
+    resume: { total: docs.length, expires: docs.filter(function(d) { return d.statut === "expire"; }).length, bientot: docs.filter(function(d) { return d.statut === "bientot"; }).length, manquants: manquants.length },
+    cibles: { vehicules: plaquesFlotte_().map(function(p) { return { ref: p, libelle: p }; }), chauffeurs: chs.map(function(c) { return { ref: c.ID, libelle: c.NOM }; }) },
+    types: DOC_TYPES, requis: DOC_REQUIS };
+}
+
+function majDocumentFlotte(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
+  const cible = String(params.cible || ""), type = String(params.type || "");
+  if (!DOC_TYPES[cible]) throw new Error("Indiquez s'il s'agit d'un véhicule ou d'un chauffeur");
+  if (!DOC_TYPES[cible][type]) throw new Error("Type de document inconnu");
+  let ref = String(params.ref || "").trim();
+  if (!ref) throw new Error(cible === "vehicule" ? "Choisissez le véhicule" : "Choisissez le chauffeur");
+  if (cible === "vehicule") ref = ref.toUpperCase();
+  const ech = String(params.echeance || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(ech) || isNaN(Date.parse(ech))) throw new Error("Indiquez la date d'échéance du document");
+  const sh = docSheet_(), existants = rows_(sh, COL_DOC);
+  const ex = params.id ? existants.find(function(d) { return d.ID === params.id; }) : null;
+  if (params.id && !ex) throw new Error("Document introuvable");
+  const id = ex ? ex.ID : genId();
+  let fichier = ex ? ex.FICHIER : "";
+  if (params.photo) fichier = photoFlotteSave_("DOCUMENTS", cible === "vehicule" ? ref : "CHAUFFEURS", "DOC:" + id, "document", params.photo, "doc_" + type + "_" + ref, u);
+  const ligne = [id, cible, ref, cible === "vehicule" ? String((rows_(vehSheet_(), COL_VEH).find(function(v) { return String(v.PLAQUE).toUpperCase() === ref; }) || {}).LIBELLE || "") : "",
+    type, String(params.numero || "").trim().substring(0, 60), ech, fichier, String(params.note || "").trim().substring(0, 200), u.NOM || u.EMAIL, now()];
+  if (ex) { sh.getRange(ex._row, 1, 1, ligne.length).setValues([ligne]); sh.getRange(ex._row, COL_DOC.ECHEANCE).setNumberFormat("@").setValue(ech); }
+  else { sh.appendRow(ligne); sh.getRange(sh.getLastRow(), COL_DOC.ECHEANCE).setNumberFormat("@").setValue(ech); }
+  return { ok: true, id: id };
+}
+
+function supprimerDocumentFlotte(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
+  const sh = docSheet_(), ex = rows_(sh, COL_DOC).find(function(d) { return d.ID === params.id; });
+  if (!ex) throw new Error("Document introuvable");
+  sh.deleteRow(ex._row);
+  return { ok: true };
+}
+
+/** Déclencheur quotidien : alerte (Chat + email) quand un document approche de son échéance ou est expiré (rappel chaque lundi). */
+function verifierEcheances() {
+  const auj = dakarJour_(), lundi = new Date(Date.now()).getUTCDay() === 1;
+  const noms = {}; chauffeursCodes_().forEach(function(c) { noms[c.ID] = c.NOM; });
+  rows_(docSheet_(), COL_DOC).map(function(r) { return docVue_(r, noms); }).forEach(function(d) {
+    if (d.jours === null) return;
+    const doitAlerter = CONFIG.DOC_ALERTE_JOURS.indexOf(d.jours) !== -1 || (d.jours < 0 && lundi);
+    if (!doitAlerter) return;
+    const qui = d.cible === "vehicule" ? "Véhicule " + d.nom : "Chauffeur " + d.nom;
+    const titre = d.jours < 0 ? d.typeLabel + " EXPIRÉ(E) — " + d.nom : d.typeLabel + " : échéance " + (d.jours === 0 ? "aujourd'hui" : "dans " + d.jours + " jour(s)") + " — " + d.nom;
+    alerteFlotte_("doc_" + d.id + "_" + auj, "DOCUMENT", titre, qui + " — " + d.typeLabel + (d.numero ? " n° " + d.numero : "") + " : échéance le " + d.echeance.split("-").reverse().join("/") +
+      (d.jours < 0 ? " (expiré depuis " + Math.abs(d.jours) + " jour(s))" : "") + ". Renouvelez-le puis mettez la date à jour dans la plateforme.", { page: "#/flotte/documents", ttl: 21600 });
+  });
+}
+
+// ── Check-list de sécurité (contrôle de départ) ────────────────────────────────
+
+/** Valide la check-list d'un contrôle de départ ; renvoie { texte, ko } (texte stocké : « pneus=1,feux=0,… »). */
+function checklistValider_(cl, type, nouveau, remarque) {
+  const cles = Object.keys(CHECKLIST_ITEMS);
+  if (!nouveau || type !== "depart" || cl === undefined || cl === null) {
+    if (nouveau && type === "depart" && CONFIG.CHECKLIST_OBLIGATOIRE) throw new Error("Remplissez la check-list de sécurité avant le départ");
+    return { texte: "", ko: [] };
+  }
+  if (typeof cl !== "object") throw new Error("Check-list invalide");
+  const ko = [], parts = [];
+  cles.forEach(function(k) {
+    if (cl[k] !== true && cl[k] !== false) throw new Error("Répondez à tous les points de la check-list (« " + CHECKLIST_ITEMS[k] + " »)");
+    parts.push(k + "=" + (cl[k] ? 1 : 0)); if (!cl[k]) ko.push(k);
+  });
+  if (ko.length && String(remarque || "").trim().length < 5) throw new Error("Précisez dans la remarque ce qui ne va pas : " + ko.map(function(k) { return CHECKLIST_ITEMS[k]; }).join(", "));
+  return { texte: parts.join(","), ko: ko };
+}
+function checklistVue_(txt) {
+  if (!txt) return null;
+  const o = {}; String(txt).split(",").forEach(function(p) { const a = p.split("="); if (a[0]) o[a[0]] = a[1] === "1"; });
+  return o;
+}
+
+// ── Carburant : consommation et prix anormaux ──────────────────────────────────
+
+function mediane_(a) { if (!a.length) return null; const s = a.slice().sort(function(x, y) { return x - y; }), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+/** Analyse tous les pleins (méthode « plein à plein ») ; chaque plein reçoit sa consommation, sa référence et ses anomalies éventuelles. */
+function carburantAnalyse_() {
+  const pleins = rows_(pleinSheet_(), COL_PLEIN).map(function(p) { return { id: p.ID, ts: new Date(p.TS).getTime(), at: iso_(p.TS), date: toIsoDate_(p.TS), plaque: String(p.PLAQUE).toUpperCase(), chauffeur: p.CHAUFFEUR_NOM,
+    litres: Number(p.LITRES), montant: Number(p.MONTANT), km: Number(p.KM), remarque: p.REMARQUE || "" }; });
+  const prixTous = pleins.filter(function(p) { return p.litres > 0 && p.montant > 0; }).map(function(p) { return p.montant / p.litres; }), prixRef = mediane_(prixTous);
+  const parPlaque = {}; pleins.forEach(function(p) { (parPlaque[p.plaque] = parPlaque[p.plaque] || []).push(p); });
+  Object.keys(parPlaque).forEach(function(pl) {
+    const l = parPlaque[pl].sort(function(a, b) { return a.ts - b.ts; });
+    l.forEach(function(p, i) {
+      p.flags = []; p.kmDepuis = null; p.conso = null; p.refConso = null; p.ecartPct = null;
+      p.prixL = p.litres > 0 && p.montant > 0 ? Math.round(p.montant / p.litres) : null;
+      if (i > 0) {
+        p.kmDepuis = p.km - l[i - 1].km;
+        if (p.kmDepuis >= 5) p.conso = Math.round(p.litres / p.kmDepuis * 1000) / 10;
+        if (p.kmDepuis < 5 && p.litres >= 10) p.flags.push("km_stagnant");
+        if (p.ts - l[i - 1].ts < 6 * 3600000) p.flags.push("double_plein");
+      }
+    });
+    l.forEach(function(p, i) {
+      if (p.conso === null) return;
+      const autres = l.filter(function(q, j) { return j !== i && q.conso !== null; }).map(function(q) { return q.conso; });
+      if (autres.length >= CONFIG.CONSO_MIN_RELEVES) {
+        p.refConso = Math.round(mediane_(autres) * 10) / 10; p.ecartPct = Math.round((p.conso / p.refConso - 1) * 100);
+        if (p.ecartPct > CONFIG.CONSO_ECART_PCT) p.flags.push("conso_elevee");
+      }
+    });
+  });
+  pleins.forEach(function(p) {
+    if (!p.flags) p.flags = [];
+    if (prixRef && p.prixL && Math.abs(p.prixL / prixRef - 1) * 100 > CONFIG.PRIX_ECART_PCT) p.flags.push("prix_anormal");
+  });
+  return { pleins: pleins, prixRef: prixRef ? Math.round(prixRef) : null };
+}
+const FLAGS_CARBURANT = { conso_elevee: "Consommation élevée", km_stagnant: "Litres achetés sans km parcourus", double_plein: "Deux pleins à moins de 6 h", prix_anormal: "Prix du litre inhabituel" };
+
+function getAnomaliesCarburant(params) {
+  flotteAutorise_(params.acteurEmail);
+  const fin = params.dateFin || dakarJour_(), debut = params.dateDebut || dakarJour_(Date.now() - 29 * 86400000);
+  const a = carburantAnalyse_();
+  const periode = a.pleins.filter(function(p) { return p.date >= debut && p.date <= fin; }).sort(function(x, y) { return y.ts - x.ts; });
+  const parPlaque = {};
+  periode.forEach(function(p) {
+    const o = parPlaque[p.plaque] = parPlaque[p.plaque] || { plaque: p.plaque, pleins: 0, litres: 0, montant: 0, anomalies: 0, consos: [] };
+    o.pleins++; o.litres += p.litres; o.montant += p.montant; if (p.flags.length) o.anomalies++; if (p.conso !== null) o.consos.push(p.conso);
+  });
+  const camions = Object.keys(parPlaque).map(function(k) { const o = parPlaque[k]; return { plaque: o.plaque, pleins: o.pleins, litres: Math.round(o.litres * 10) / 10, montant: Math.round(o.montant), anomalies: o.anomalies,
+    consoMoy: o.consos.length ? Math.round(o.consos.reduce(function(s, x) { return s + x; }, 0) / o.consos.length * 10) / 10 : null }; }).sort(function(x, y) { return y.anomalies - x.anomalies; });
+  return { ok: true, dateDebut: debut, dateFin: fin, prixRefL: a.prixRef, seuilPct: CONFIG.CONSO_ECART_PCT, libelles: FLAGS_CARBURANT, camions: camions,
+    pleins: periode.slice(0, 300), anomalies: periode.filter(function(p) { return p.flags.length; }).length };
+}
+
+/** Appelé juste après l'enregistrement d'un plein : alerte si ce plein est suspect. */
+function carburantVerifierPlein_(plaque, id, chauffeurId) {
+  const a = carburantAnalyse_(), p = a.pleins.find(function(x) { return x.id === id; });
+  if (!p || !p.flags.length) return;
+  const txt = p.flags.map(function(f) { return FLAGS_CARBURANT[f]; }).join(", ");
+  alerteFlotte_("carb_" + id, "CARBURANT", "Carburant à vérifier — " + plaque, p.chauffeur + " : plein de " + p.litres + " L (" + p.montant + " FCFA) à " + p.km + " km. " + txt +
+    (p.conso !== null && p.refConso !== null ? " — " + p.conso + " L/100 km contre " + p.refConso + " habituellement (+" + p.ecartPct + " %)." : "."), { chauffeurId: chauffeurId, page: "#/flotte/carburant", ttl: 21600 });
+}
+
+// ── Export mensuel (données pour le fichier Excel construit par l'application) ─
+
+function getExportMensuel(params) {
+  flotteAutorise_(params.acteurEmail);
+  const mois = /^\d{4}-\d{2}$/.test(String(params.mois || "")) ? String(params.mois) : dakarJour_().substring(0, 7);
+  const debut = mois + "-01", dernier = new Date(Date.UTC(+mois.substring(0, 4), +mois.substring(5, 7), 0)).getUTCDate(), fin = mois + "-" + (dernier < 10 ? "0" : "") + dernier;
+  const dansM = function(d) { const x = toIsoDate_(d); return x >= debut && x <= fin; };
+  const jourDe = function(v) { return v ? toIsoDate_(new Date(v)) : ""; };
+  const chs = chauffeursCodes_().filter(actifChauffeur_);
+  const jours = rows_(journeeSheet_(), COL_JOURNEE).filter(function(j) { return dansM(j.DATE); });
+  const ctrls = rows_(ctrlSheet_(), COL_CTRL).filter(function(x) { return dansM(x.DATE); });
+  const chgs = rows_(chargementSheet_(), COL_CHG).filter(function(x) { return dansM(x.DATE); }).map(chargementVue_);
+  const accs = rows_(accidentSheet_(), COL_ACC).map(accidentVue_).filter(function(a) { return a.date >= debut && a.date <= fin; });
+  const miss = rows_(misSheet_(), COL_MIS).filter(function(m) { const d = jourDe(m.T_LIVRE || m.T_ECHEC); return d >= debut && d <= fin; });
+  const carb = carburantAnalyse_().pleins.filter(function(p) { return p.date >= debut && p.date <= fin; });
+  const expsMois = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) { return e.MODE_LIVRAISON === "interne" && !e.ARCHIVED_AT && dansM(e.DATE_LIVRAISON_PREVUE); });
+  const arr1 = function(x) { return Math.round(x * 10) / 10; };
+  const lignes = chs.map(function(c) {
+    const mesJ = jours.filter(function(j) { return j.CHAUFFEUR_ID === c.ID; });
+    let heures = 0, hSup = 0, km = 0, nbJ = 0;
+    mesJ.forEach(function(j) {
+      const ret = ctrls.filter(function(x) { return x.CHAUFFEUR_ID === c.ID && toIsoDate_(x.DATE) === toIsoDate_(j.DATE) && x.TYPE === "retour"; }).pop() || null;
+      const h = journeeHeures_(j, ret, toIsoDate_(j.DATE));
+      if (h.dureeH !== null) { heures += h.dureeH; hSup += h.heuresSup; nbJ++; }
+      km += Number(j.KM_REEL) || 0;
+    });
+    const mm = miss.filter(function(m) { return m.CHAUFFEUR_ID === c.ID; }), liv = mm.filter(function(m) { return m.STATUT === "livre"; }), ech = mm.filter(function(m) { return m.STATUT === "echec"; });
+    const pl = String(c.PLAQUE || "").toUpperCase();
+    const mesChg = chgs.filter(function(x) { return x.type === "interne" && x.plaque === pl; }), cap = mesChg.filter(function(x) { return x.capaciteT > 0; });
+    const capTot = cap.reduce(function(a, x) { return a + x.capaciteT; }, 0), tonCap = cap.reduce(function(a, x) { return a + x.tonnageT; }, 0);
+    const pp = carb.filter(function(p) { return p.plaque === pl; }), cc = ctrls.filter(function(x) { return x.CHAUFFEUR_ID === c.ID; });
+    return { nom: c.NOM, plaque: pl, joursTravailles: nbJ, heures: arr1(heures), heuresSup: arr1(hSup), kmGps: Math.round(km),
+      prevues: expsMois.filter(function(e) { return e.CHAUFFEUR_FLOTTE_ID === c.ID; }).length, livrees: liv.length, echecs: ech.length, reserves: liv.filter(function(m) { return m.RESERVES; }).length,
+      sansBl: liv.filter(function(m) { return String(m.ALERTES || "").indexOf("SANS_BL") !== -1; }).length, tonnageT: Math.round(mesChg.reduce(function(a, x) { return a + x.tonnageT; }, 0) * 10) / 10,
+      tauxRemplissagePct: capTot > 0 ? Math.round(tonCap / capTot * 1000) / 10 : null, litres: arr1(pp.reduce(function(a, p) { return a + p.litres; }, 0)), carburantFcfa: Math.round(pp.reduce(function(a, p) { return a + p.montant; }, 0)),
+      anomaliesCarburant: pp.filter(function(p) { return p.flags.length; }).length, controlesDepart: cc.filter(function(x) { return x.TYPE === "depart"; }).length, controlesRetour: cc.filter(function(x) { return x.TYPE === "retour"; }).length,
+      camionSale: cc.filter(function(x) { return x.PROPRETE === "sale"; }).length, checklistKo: cc.filter(function(x) { return x.CHECKLIST && String(x.CHECKLIST).indexOf("=0") !== -1; }).length,
+      accidents: accs.filter(function(a) { return a.plaque === pl; }).length };
+  });
+  const veh = vehiculesRapport_({ dateDebut: debut, dateFin: fin }).vehicules.map(function(v) { return { plaque: v.plaque, libelle: v.libelle, capaciteT: v.capaciteT, chauffeurs: v.chauffeurs.join(", "), kmGps: v.kmGps, kmCompteur: v.kmCompteur, litres: v.litres,
+    montant: v.montant, consoL100: v.consoL100, coutKm: v.coutKm, entretien: v.entretien.statut, controles: v.controles.departs + v.controles.retours, anomalies: v.controles.anomalies }; });
+  const st = {}; chgs.filter(function(x) { return x.type === "sous_traitant"; }).forEach(function(x) {
+    const o = st[x.transporteur] = st[x.transporteur] || { transporteur: x.transporteur, voyages: 0, tonnageT: 0, capTot: 0, tonCap: 0, plaques: [] };
+    o.voyages++; o.tonnageT += x.tonnageT; if (x.capaciteT > 0) { o.capTot += x.capaciteT; o.tonCap += x.tonnageT; } if (o.plaques.indexOf(x.plaque) === -1) o.plaques.push(x.plaque);
+  });
+  const sousTraitants = Object.keys(st).map(function(k) { const o = st[k]; return { transporteur: o.transporteur, voyages: o.voyages, tonnageT: Math.round(o.tonnageT * 10) / 10, tauxRemplissagePct: o.capTot > 0 ? Math.round(o.tonCap / o.capTot * 1000) / 10 : null, camions: o.plaques.join(", ") }; });
+  const tot = function(k) { return lignes.reduce(function(a, l) { return a + (l[k] || 0); }, 0); };
+  const rc = chargementsResume_(chgs);
+  return { ok: true, mois: mois, debut: debut, fin: fin, genereLe: now(),
+    synthese: { livrees: tot("livrees"), echecs: tot("echecs"), reserves: tot("reserves"), km: tot("kmGps"), heuresSup: arr1(tot("heuresSup")), litres: arr1(tot("litres")), carburantFcfa: tot("carburantFcfa"),
+      tonnageT: rc.total.tonnageT, tauxRemplissagePct: rc.total.tauxPct, accidents: accs.length, anomaliesCarburant: carb.filter(function(p) { return p.flags.length; }).length },
+    chauffeurs: lignes, vehicules: veh, chargements: chgs, sousTraitants: sousTraitants, accidents: accs,
+    anomaliesCarburant: carb.filter(function(p) { return p.flags.length; }).map(function(p) { return { date: p.date, plaque: p.plaque, chauffeur: p.chauffeur, litres: p.litres, montant: p.montant, km: p.km, conso: p.conso, refConso: p.refConso,
+      anomalies: p.flags.map(function(f) { return FLAGS_CARBURANT[f]; }).join(" ; ") }; }) };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

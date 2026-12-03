@@ -28,6 +28,9 @@ import ChauffeurPage from "@/pages/Chauffeur";
 import ChauffeursKpiPage from "@/pages/flotte/ChauffeursKpi";
 import VehiculesPage from "@/pages/flotte/Vehicules";
 import ChargementsPage from "@/pages/flotte/Chargements";
+import DocumentsPage from "@/pages/flotte/Documents";
+import CarburantPage from "@/pages/flotte/Carburant";
+import ExportPage from "@/pages/flotte/Export";
 import AccidentsPage from "@/pages/flotte/Accidents";
 import RapportJourPage from "@/pages/flotte/RapportJour";
 import SuiviClientPage from "@/pages/SuiviClient";
@@ -96,6 +99,9 @@ function AppRouter() {
       <Route path="/flotte/chauffeurs-kpi"  component={ChauffeursKpiPage} />
       <Route path="/flotte/vehicules"       component={VehiculesPage} />
       <Route path="/flotte/chargements"     component={ChargementsPage} />
+      <Route path="/flotte/documents"       component={DocumentsPage} />
+      <Route path="/flotte/carburant"       component={CarburantPage} />
+      <Route path="/flotte/export"          component={ExportPage} />
       <Route path="/flotte/accidents"       component={AccidentsPage} />
       <Route path="/flotte/rapport"         component={RapportJourPage} />
       <Route path="/chauffeur"              component={ChauffeurPage} />

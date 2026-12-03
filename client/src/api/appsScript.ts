@@ -17,6 +17,10 @@
 import type {
   AccidentInput,
   AccidentsReponse,
+  AnomaliesCarburantReponse,
+  DocumentInput,
+  DocumentsReponse,
+  ExportMensuel,
   AlerteFlotte,
   ChargementInput,
   ChargementsReponse,
@@ -797,6 +801,12 @@ export const flotteSuivi = {
     apiPost<{ ok: true; destinataires: number }>("envoyerRapportQuotidien", { acteurEmail, date, moiSeulement }),
   paramsRapport: (acteurEmail: string) => apiGet<ParamsRapport>("getParamsRapport", { acteurEmail }),
   majParamsRapport: (acteurEmail: string, destinataires: string) => apiPost<{ ok: true; destinataires: string[] }>("setParamsRapport", { acteurEmail, destinataires }),
+  documents: (acteurEmail: string) => apiGet<DocumentsReponse>("getDocumentsFlotte", { acteurEmail }),
+  majDocument: (input: DocumentInput) => apiPost<{ ok: true; id: string }>("majDocumentFlotte", input as unknown as Record<string, ParamValue>),
+  supprimerDocument: (acteurEmail: string, id: string) => apiPost<{ ok: true }>("supprimerDocumentFlotte", { acteurEmail, id }),
+  anomaliesCarburant: (acteurEmail: string, dateDebut?: string, dateFin?: string) =>
+    apiGet<AnomaliesCarburantReponse>("getAnomaliesCarburant", { acteurEmail, dateDebut, dateFin }),
+  exportMensuel: (acteurEmail: string, mois: string) => apiGet<ExportMensuel>("getExportMensuel", { acteurEmail, mois }),
   majVehicule: (input: { acteurEmail: string; plaque: string; libelle?: string; intervalleKm?: number; dernierEntretienKm?: number; dernierEntretienDate?: string; capaciteT?: number }) =>
     apiPost<{ ok: true }>("updateVehiculeFlotte", input),
   controles: (acteurEmail: string, dateDebut?: string, dateFin?: string, plaque?: string) =>

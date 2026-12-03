@@ -26,6 +26,8 @@ import {
   Scale,
   Siren,
   FileText,
+  FileCheck2,
+  FileSpreadsheet,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { Role } from "@/types/domain";
@@ -66,6 +68,9 @@ export const FLOTTE_SOUS_MENU: NavChild[] = [
   { to: "/flotte/vehicules",       label: "Véhicules",       icon: Fuel,          section: "Chauffeurs" },
   { to: "/flotte/chargements",     label: "Chargements",     icon: Scale,         section: "Chauffeurs" },
   { to: "/flotte/accidents",       label: "Accidents",       icon: Siren,         section: "Chauffeurs" },
+  { to: "/flotte/documents",       label: "Documents & échéances", icon: FileCheck2, section: "Chauffeurs" },
+  { to: "/flotte/carburant",       label: "Carburant suspect", icon: Fuel,        section: "Chauffeurs" },
+  { to: "/flotte/export",          label: "Export Excel",    icon: FileSpreadsheet, section: "Suivi" },
   { to: "/flotte/effectuees",      label: "Effectuées",      icon: CheckCircle2,  section: "Suivi" },
   { to: "/flotte/non-conformites", label: "Retards & LOI 10h", icon: AlertTriangle, section: "Suivi" },
   { to: "/flotte/rapport",         label: "Rapport du jour", icon: FileText,      section: "Suivi" },
