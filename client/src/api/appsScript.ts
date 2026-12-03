@@ -120,15 +120,15 @@ function ajouterJeton(action: string, params: Record<string, ParamValue>): Recor
 function buildUrl(action: string, rawParams: Record<string, ParamValue> = {}): string {
   const params = ajouterJeton(action, rawParams);
   const url = new URL(APPS_SCRIPT_URL);
-  url.searchParams.set("action", action);
   for (const [k, v] of Object.entries(params)) {
-    if (v === undefined || v === null) continue;
+    if (k === "action" || v === undefined || v === null) continue;
     if (typeof v === "object") {
       url.searchParams.set(k, JSON.stringify(v));
     } else {
       url.searchParams.set(k, String(v));
     }
   }
+  url.searchParams.set("action", action);
   return url.toString();
 }
 
@@ -172,7 +172,8 @@ async function apiPost<T>(action: string, payload: Record<string, ParamValue> = 
     redirect: "follow",
     // text/plain pour éviter le preflight CORS (Apps Script gère mal OPTIONS)
     headers: { "Content-Type": "text/plain;charset=utf-8" },
-    body: JSON.stringify({ action, ...ajouterJeton(action, payload) }),
+    // « action » en dernier : aucun champ du payload ne doit pouvoir écraser le nom de l'action serveur
+    body: JSON.stringify({ ...ajouterJeton(action, payload), action }),
   });
   return parseResponse<T>(action, res, jeton);
 }
@@ -624,7 +625,8 @@ export const nonConformites = {
     acteurEmail: string;
     decision: NcDecision;
     commentaire?: string;
-    action?: string;
+    /** Action corrective demandée (champ distinct de « action », qui désigne l'action serveur). */
+    actionCorrective?: string;
     echeance?: string;
     imputation?: string;
   }) => apiPost<{ ok: true }>("decisionNonConformite", input),
@@ -741,11 +743,14 @@ export const CHAUFFEUR_EXTERNE: ChauffeurFlotte = {
 export const chauffeur = {
   missions: (acteurEmail: string) => apiGet<MissionsChauffeurReponse>("getMissionsChauffeur", { acteurEmail }),
   journee: (acteurEmail: string, action: "start" | "stop", position?: { lat: number; lon: number }) =>
-    apiPost<{ ok: true; journee: JourneeChauffeur }>("chauffeurJournee", { acteurEmail, action, position }),
+    apiPost<{ ok: true; journee: JourneeChauffeur }>("chauffeurJournee", { acteurEmail, sens: action, position }),
   /** Envoie une étape (récupéré / arrivé / livré / non livré). `payload` contient l'action, la position, les photos… */
-  jalon: (acteurEmail: string, payload: Record<string, unknown>) =>
-    apiPost<{ ok: true; resultats: { expId: string; dist?: number | null; horsZone?: boolean; pointAConfirmer?: boolean; doublon?: boolean }[] }>(
-      "chauffeurJalon", { acteurEmail, ...payload } as Record<string, ParamValue>),
+  jalon: (acteurEmail: string, payload: Record<string, unknown>) => {
+    // Le champ « action » du payload (étape) est envoyé sous le nom « jalon » : « action » désigne l'action serveur.
+    const { action: etape, ...reste } = payload;
+    return apiPost<{ ok: true; resultats: { expId: string; dist?: number | null; horsZone?: boolean; pointAConfirmer?: boolean; doublon?: boolean }[] }>(
+      "chauffeurJalon", { acteurEmail, jalon: etape, ...reste } as Record<string, ParamValue>);
+  },
   controleVehicule: (acteurEmail: string, input: ControleVehiculeInput & { clientId?: string }) =>
     apiPost<{ ok: true; doublon?: boolean }>("chauffeurControleVehicule", { acteurEmail, ...input } as unknown as Record<string, ParamValue>),
   plein: (acteurEmail: string, input: PleinInput & { clientId?: string }) =>

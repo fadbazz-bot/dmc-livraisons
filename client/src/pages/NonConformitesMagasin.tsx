@@ -518,7 +518,7 @@ function Fiche({ n, estControleur, onClose }: { n: NonConformite; estControleur:
     mutationFn: () =>
       api.nonConformites.decider({
         id: n.id, acteurEmail: email, decision: decision as NcDecision, commentaire: commentaire.trim(),
-        action: action.trim(), echeance,
+        actionCorrective: action.trim(), echeance,
         imputation: avecCause ? imputation : undefined,
       }),
     onSuccess: () =>

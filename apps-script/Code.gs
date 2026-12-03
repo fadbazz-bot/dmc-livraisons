@@ -228,9 +228,6 @@ function handleRequest(e) {
       parsedParams[k] = v;
     });
     const params = Object.assign({}, parsedParams, body);
-    authentifierRequete_(action, params);
-    ctxEchec = { action: action, expId: params.expId || (Array.isArray(params.expIds) ? params.expIds[0] : ""), email: params.acteurEmail, nom: params.acteurNom };
-
     const routes = {
       // Auth
       "googleLogin":            () => avecJeton_(googleLogin(params)),
@@ -385,6 +382,21 @@ function handleRequest(e) {
       // Test
       "testWebhook":            () => testWebhook(),
     };
+
+    // Anciennes versions de l'application : la décision sur une non-conformité envoyait le texte de l'action
+    // corrective dans le champ « action », qui écrasait le nom de l'action demandée. On la reconnaît à ses champs.
+    if (!routes[action] && params.id && params.acteurEmail && /^(acceptee|confirmee|contestee)$/.test(String(params.decision || ""))) {
+      params.actionCorrective = String(action || "");
+      action = "decisionNonConformite";
+    }
+    // Idem pour le début/fin de journée et les étapes de livraison (anciennes versions : l'étape était dans « action »)
+    if (!routes[action] && ["start", "stop"].indexOf(String(action)) !== -1 && !params.sens) {
+      params.sens = String(action); action = "chauffeurJournee";
+    } else if (!routes[action] && ["recupere", "arrive", "livre", "echec"].indexOf(String(action)) !== -1 && !params.jalon) {
+      params.jalon = String(action); action = "chauffeurJalon";
+    }
+    authentifierRequete_(action, params);
+    ctxEchec = { action: action, expId: params.expId || (Array.isArray(params.expIds) ? params.expIds[0] : ""), email: params.acteurEmail, nom: params.acteurNom };
 
     if (!action || !routes[action]) {
       return jsonResponse({ error: "Action inconnue: " + action }, 400);
@@ -2282,7 +2294,7 @@ function decisionNonConformite(params) {
   if (["acceptee", "confirmee"].indexOf(decision) === -1) throw new Error("Décision invalide : accepter l'explication ou confirmer la non-conformité");
   const comm = String(params.commentaire || "").trim();
   if (decision !== "acceptee" && !comm) throw new Error("Un commentaire est obligatoire");
-  const action = String(params.action || "").trim();
+  const action = String(params.actionCorrective || "").trim();
   const echeance = String(params.echeance || "").trim();
   if (decision === "confirmee" && (!action || !/^\d{4}-\d{2}-\d{2}$/.test(echeance))) {
     throw new Error("Action corrective et date d'échéance obligatoires pour confirmer la non-conformité");
@@ -6157,7 +6169,7 @@ function chauffeurJournee(params) {
   const u = ncUser_(params.acteurEmail);
   const ch = chauffeurParEmail_(u.EMAIL);
   if (!ch) throw new Error("Aucun chauffeur n'est rattaché à ce compte (voir Référentiels flotte)");
-  const act = String(params.action || params.sens || "");
+  const act = String(params.sens || "");
   const pos = params.position || {};
   const { sh, date, ligne } = chauffeurJourneeDuJour_(ch.ID);
   if (act === "start") {
@@ -6261,7 +6273,7 @@ function chauffeurJalon(params) {
   const u = ncUser_(params.acteurEmail);
   const ch = chauffeurParEmail_(u.EMAIL);
   if (!ch) throw new Error("Aucun chauffeur n'est rattaché à ce compte");
-  const act = String(params.action || params.jalon || "");
+  const act = String(params.jalon || "");
   if (["recupere", "arrive", "livre", "echec"].indexOf(act) === -1) throw new Error("Étape inconnue");
   const ids = Array.isArray(params.expIds) && params.expIds.length ? params.expIds.map(String) : [String(params.expId || "")];
   if (!ids[0]) throw new Error("expId requis");

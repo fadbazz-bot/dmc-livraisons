@@ -616,7 +616,7 @@ function actionJalon(email: string, p: any): any {
   const resultats: any[] = [];
   for (const id of ids) {
     const e = expParId(id);
-    const etape = p.action as StatutMission;
+    const etape = p.jalon as StatutMission;
     if (etape === "recupere") {
       const m = nouvelleMission(e, depart, now);
       e.etat = "recupere";
@@ -812,9 +812,9 @@ async function traiter(action: string, p: any): Promise<any> {
       n.decision = p.decision; n.decisionLe = iso(now); n.controleurEmail = u?.email ?? ""; n.controleurCommentaire = p.commentaire ?? "";
       if (p.imputation) { n.imputation = p.imputation; n.imputationLabel = IMPUTATIONS.find((i) => i.code === p.imputation)?.label ?? ""; }
       if (p.decision === "acceptee") { n.statut = "cloturee"; n.clotureLe = iso(now); }
-      else if (p.decision === "confirmee") { n.statut = "action_en_cours"; n.action = p.action ?? ""; n.actionEcheance = p.echeance ?? null; }
+      else if (p.decision === "confirmee") { n.statut = "action_en_cours"; n.action = p.actionCorrective ?? ""; n.actionEcheance = p.echeance ?? null; }
       else n.statut = "contestee";
-      n.historique.push({ at: iso(now), par: u?.nom ?? "", texte: p.decision === "acceptee" ? "Explication acceptée." : p.decision === "confirmee" ? `Non-conformité confirmée. Action demandée : ${p.action ?? ""}` : "Explication contestée." });
+      n.historique.push({ at: iso(now), par: u?.nom ?? "", texte: p.decision === "acceptee" ? "Explication acceptée." : p.decision === "confirmee" ? `Non-conformité confirmée. Action demandée : ${p.actionCorrective ?? ""}` : "Explication contestée." });
       sauver();
       return { ok: true };
     }
@@ -1013,7 +1013,7 @@ async function traiter(action: string, p: any): Promise<any> {
     case "chauffeurJournee": {
       const ch = chauffeurParEmail(p.acteurEmail);
       if (!ch) throw new Error("Chauffeur inconnu");
-      if (p.action === "start") {
+      if (p.sens === "start") {
         s.journees[ch.id] = { debut: iso(now), fin: null, kmReel: null };
         const site = siteDeChauffeur(ch.id);
         s.gps[ch.id] = { lat: site.lat, lon: site.lon, at: iso(now), batterie: 88, coupe: false };
