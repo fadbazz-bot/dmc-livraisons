@@ -33,6 +33,8 @@ import MessagesPage from "@/pages/flotte/Messages";
 import RendezVousPage from "@/pages/flotte/RendezVous";
 import ReclamationsPage from "@/pages/flotte/Reclamations";
 import RdvClientPage from "@/pages/RdvClient";
+import PilotagePage from "@/pages/flotte/Pilotage";
+import DepensesPage from "@/pages/flotte/Depenses";
 import CarburantPage from "@/pages/flotte/Carburant";
 import ExportPage from "@/pages/flotte/Export";
 import AccidentsPage from "@/pages/flotte/Accidents";
@@ -107,6 +109,8 @@ function AppRouter() {
       <Route path="/flotte/rendez-vous"     component={RendezVousPage} />
       <Route path="/flotte/reclamations"    component={ReclamationsPage} />
       <Route path="/flotte/messages"        component={MessagesPage} />
+      <Route path="/flotte/pilotage"        component={PilotagePage} />
+      <Route path="/flotte/depenses"        component={DepensesPage} />
       <Route path="/flotte/carburant"       component={CarburantPage} />
       <Route path="/flotte/export"          component={ExportPage} />
       <Route path="/flotte/accidents"       component={AccidentsPage} />

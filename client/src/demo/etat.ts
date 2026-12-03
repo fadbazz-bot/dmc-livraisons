@@ -2,7 +2,7 @@ import type {
   ConformiteLivraison, EtatLivraison, Expedition, PrepareVeille, TypeMouvement, Utilisateur,
   ChauffeurFlotte, ClientLivraisonInterne, MotifRetard, MotifRetardFlotte, PhotoChargement,
 } from "@/types/domain";
-import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DocumentFlotte, EtatVehicule, MessageClient, NiveauCarburant, ParamsNotifications, Proprete, RdvInfo, Reclamation, StatutMission } from "@/types/chauffeur";
+import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DepenseFlotte, DocumentFlotte, EtatVehicule, MessageClient, NiveauCarburant, ParamsNotifications, Proprete, RdvInfo, Reclamation, StatutMission } from "@/types/chauffeur";
 import type { NonConformite } from "@/api/appsScript";
 import { CLE_ETAT_DEMO } from "./mode";
 import {
@@ -65,7 +65,7 @@ export interface AvisD { note: number; commentaire: string; at: string }
 export interface RdvD extends RdvInfo { expId: string }
 
 export interface Etat {
-  v: 4;
+  v: 5;
   genereLe: number;
   jour: string;
   seq: number;
@@ -90,6 +90,7 @@ export interface Etat {
   accidents: Accident[];
   documents: DocumentFlotte[];
   rdvs: RdvD[];
+  depenses: DepenseFlotte[];
   reclamations: Reclamation[];
   messages: MessageClient[];
   notif: Pick<ParamsNotifications, "canal" | "auto" | "modeles">;
@@ -649,10 +650,10 @@ export function construireEtat(now: number = Date.now()): Etat {
   });
 
   return {
-    v: 4, genereLe: now, jour: jourDe(now), seq,
+    v: 5, genereLe: now, jour: jourDe(now), seq,
     utilisateurs, chauffeurs: CHAUFFEURS.map(({ prenom: _p, libelleVehicule: _l, ...c }) => c), clients: clientsReferentiel(),
     motifsFlotte: MOTIFS_FLOTTE.slice(), motifs: MOTIFS_RETARD.slice(), pointsClients, vehicules, exps, ncs, journees, controles, pleins,
-    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [], ...relationClientDemo(exps, now),
+    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [], ...relationClientDemo(exps, now), depenses: depensesDemo(chargements, now),
   };
 }
 
@@ -699,7 +700,7 @@ export function etat(): Etat {
     if (brut) {
       const e = JSON.parse(brut) as Etat;
       // Les dates de la démo sont relatives à aujourd'hui : un autre jour (ou 12 h plus tard), on repart à neuf
-      if (e.v === 4 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
+      if (e.v === 5 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
         enMemoire = e;
         return e;
       }
@@ -768,4 +769,26 @@ function relationClientDemo(exps: ExpD[], now: number): Pick<Etat, "rdvs" | "rec
     statut: "envoye" as const, erreur: "", par: "automatique",
   }]);
   return { rdvs, reclamations, messages, notif: { canal: "aucun", auto: false, modeles: { ...MODELES_MESSAGES } } };
+}
+
+// ─── Dépenses (salaires, assurance, entretien, sous-traitance) ──────────────────────────
+
+function depensesDemo(chargements: Chargement[], now: number): DepenseFlotte[] {
+  const debut = jourDe(now - 14 * J);
+  const out: DepenseFlotte[] = [];
+  const ajouter = (o: Omit<DepenseFlotte, "id" | "refLabel" | "categorieLabel" | "par" | "dateFin" | "note"> & { note?: string }) =>
+    out.push({ id: `DEP-${out.length + 1}`, refLabel: o.ref, categorieLabel: "", par: "Mamadou Diallo", dateFin: null, note: o.note ?? "", ...o });
+  CHAUFFEURS.forEach((c, i) => {
+    ajouter({ date: debut, cible: "chauffeur", ref: c.id, categorie: "salaire", montant: 185000 + i * 5000, mensuel: true, note: "Salaire + primes" });
+    ajouter({ date: debut, cible: "vehicule", ref: c.plaque, categorie: "assurance", montant: 90000, mensuel: true, note: "Assurance du camion" });
+    ajouter({ date: debut, cible: "vehicule", ref: c.plaque, categorie: "amortissement", montant: 350000, mensuel: true, note: "Amortissement" });
+    if (i % 2 === 0) ajouter({ date: jourDe(now - (6 + i * 3) * J), cible: "vehicule", ref: c.plaque, categorie: "entretien", montant: 65000 + i * 4000, mensuel: false, note: "Vidange et filtres" });
+  });
+  ajouter({ date: debut, cible: "general", ref: "", categorie: "autre", montant: 150000, mensuel: true, note: "Parking, lavage, divers" });
+  const prix: Record<string, number> = { "Transports Sahel Logistique": 24000, "Baol Cargo Express": 17000, "Casamance Fret": 21000 };
+  chargements.filter((c) => c.type === "sous_traitant").forEach((c) => {
+    ajouter({ date: c.date, cible: "sous_traitant", ref: c.transporteur, categorie: "sous_traitance", montant: Math.round((prix[c.transporteur] ?? 20000) * c.tonnageT), mensuel: false, note: `Voyage du ${c.date.split("-").reverse().join("/")}` });
+  });
+  out.forEach((d) => { d.categorieLabel = d.categorie; });
+  return out;
 }

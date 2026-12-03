@@ -23,6 +23,8 @@ import {
   FileSpreadsheet,
   Megaphone,
   MessageSquare,
+  Gauge,
+  Wallet,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/lib/auth";
@@ -51,6 +53,8 @@ const SECTIONS: FlotteSection[] = [
   { to: "/flotte/rendez-vous",       label: "Rendez-vous",    icon: CalendarCheck,  description: "Créneaux choisis par les clients" },
   { to: "/flotte/reclamations",      label: "Réclamations",   icon: Megaphone,      description: "Problèmes signalés par les clients" },
   { to: "/flotte/messages",          label: "Messages",       icon: MessageSquare,  description: "SMS / WhatsApp aux clients" },
+  { to: "/flotte/pilotage",          label: "Pilotage",       icon: Gauge,          description: "Tableau de bord direction et coûts" },
+  { to: "/flotte/depenses",          label: "Dépenses",       icon: Wallet,         description: "Salaires, assurance, sous-traitance" },
   { to: "/flotte/carburant",         label: "Carburant",      icon: Fuel,           description: "Pleins suspects" },
   { to: "/flotte/export",            label: "Export Excel",   icon: FileSpreadsheet,description: "Export mensuel direction" },
   { to: "/flotte/rapport",           label: "Rapport du jour",icon: FileText,       description: "Rapport quotidien" },

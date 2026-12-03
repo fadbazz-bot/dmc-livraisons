@@ -16,6 +16,7 @@ import type { FriseLivraison, NonConformite } from "@/api/appsScript";
 import { calculerDatePrevueLocale } from "@/lib/flotte";
 import { categorieZone, siteDeZone } from "@/lib/portee";
 import { CHAUFFEURS, CLIENTS, SITE_DAKAR, SITE_DIAM, telephoneClient } from "./donnees";
+import { CATEGORIES_DEP, pilotageDemo } from "./pilotage";
 import { MODELES_MESSAGES, etat, prochainId, reinitialiser, sauver, siteDeChauffeur, type ExpD, type MissionD } from "./etat";
 import { J, MIN, chemin, distanceKm, encoderPolyline, iso, imagePhoto, imageSignature, jourDe, longueurKm, ondulationPour, pdfDataUrl, pointSur, type Pt } from "./outils";
 
@@ -1492,6 +1493,32 @@ async function traiter(action: string, p: any): Promise<any> {
       sauver();
       return { ok: true };
     }
+
+    // ── Pilotage ───────────────────────────────────────────────────────────
+    case "getPilotage": {
+      if (!["admin", "chef_flotte"].includes(u?.role ?? "")) throw new Error("Tableau de bord réservé à l'administrateur et au responsable des chauffeurs");
+      return pilotageDemo(s, p.dateDebut, p.dateFin);
+    }
+    case "getDepensesFlotte": {
+      const noms: Record<string, string> = {}; s.chauffeurs.forEach((c) => { noms[c.id] = c.nom; });
+      const transp = Array.from(new Set(s.chargements.filter((c) => c.type === "sous_traitant").map((c) => c.transporteur))).sort();
+      return { ok: true, categories: CATEGORIES_DEP, cibles: { vehicule: "Un véhicule", chauffeur: "Un chauffeur", sous_traitant: "Un transporteur sous-traitant", general: "Frais généraux de la flotte" },
+        depenses: s.depenses.slice().sort((a, b) => b.date.localeCompare(a.date)).slice(0, 400).map((d) => ({ ...d, categorieLabel: CATEGORIES_DEP[d.categorie] ?? d.categorie, refLabel: d.cible === "chauffeur" ? noms[d.ref] ?? d.ref : d.cible === "general" ? "Flotte" : d.ref })),
+        refs: { vehicule: Array.from(new Set(s.chauffeurs.map((c) => c.plaque))).map((x) => ({ ref: x, libelle: x })), chauffeur: s.chauffeurs.map((c) => ({ ref: c.id, libelle: c.nom })), sous_traitant: transp.map((t) => ({ ref: t, libelle: t })) } };
+    }
+    case "majDepenseFlotte": {
+      if (!["admin", "chef_flotte"].includes(u?.role ?? "")) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+      if (!(Number(p.montant) > 0)) throw new Error("Indiquez un montant en FCFA, supérieur à zéro");
+      if ((p.categorie === "sous_traitance") !== (p.cible === "sous_traitant")) throw new Error("La catégorie « Sous-traitance » va avec « Un transporteur sous-traitant » (et inversement)");
+      if (p.cible !== "general" && !String(p.ref || "").trim()) throw new Error(p.cible === "vehicule" ? "Choisissez le véhicule" : p.cible === "chauffeur" ? "Choisissez le chauffeur" : "Indiquez le transporteur");
+      const d = { id: p.id ?? prochainId("DEP"), date: p.date, dateFin: p.mensuel && p.dateFin ? p.dateFin : null, cible: p.cible, ref: p.cible === "general" ? "" : String(p.ref).trim(), refLabel: "", categorie: p.categorie, categorieLabel: "",
+        montant: Math.round(Number(p.montant)), mensuel: p.mensuel === true || p.mensuel === "true", note: p.note ?? "", par: u?.nom ?? "" };
+      const i = s.depenses.findIndex((x) => x.id === d.id);
+      if (i >= 0) s.depenses[i] = d; else s.depenses.push(d);
+      sauver();
+      return { ok: true, id: d.id };
+    }
+    case "supprimerDepenseFlotte": { s.depenses = s.depenses.filter((d) => d.id !== p.id); sauver(); return { ok: true }; }
 
     // ── Relation client (côté responsable) ─────────────────────────────────
     case "getParamsNotifications": return paramsNotif();

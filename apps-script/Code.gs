@@ -372,6 +372,10 @@ function handleRequest(e) {
       "envoyerRapportQuotidien":() => envoyerRapportQuotidien(params),
       "getParamsRapport":       () => getParamsRapport(params),
       "setParamsRapport":       () => setParamsRapport(params),
+      "getPilotage":            () => getPilotage(params),
+      "getDepensesFlotte":      () => getDepensesFlotte(params),
+      "majDepenseFlotte":       () => majDepenseFlotte(params),
+      "supprimerDepenseFlotte": () => supprimerDepenseFlotte(params),
       "getParamsNotifications": () => getParamsNotifications(params),
       "setParamsNotifications": () => setParamsNotifications(params),
       "getNotificationsClient": () => getNotificationsClient(params),
@@ -7288,7 +7292,7 @@ function etatModuleChauffeur_() {
 function initialiserModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
-  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_(); notifSheet_(); rdvSheet_(); recSheet_();
+  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_(); notifSheet_(); rdvSheet_(); recSheet_(); depSheet_();
   gpsCle_(); gpsClasseur_(); chauffeursCodes_();
   let maps = { ok: false, message: "" };
   try {
@@ -8233,6 +8237,216 @@ function majReclamation(params) {
   const note = String(params.note || "").trim().substring(0, 400);
   if (note) sh.getRange(r._row, COL_REC.SUITE).setValue((r.SUITE ? r.SUITE + "\n" : "") + Utilities.formatDate(new Date(), "Africa/Dakar", "dd/MM HH:mm") + " — " + (u.NOM || u.EMAIL) + " : " + note);
   return { ok: true };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MODULE PILOTAGE — dépenses, coût réel par livraison, interne contre sous-traitants, tableau de bord direction
+// ═══════════════════════════════════════════════════════════════════════════════
+
+const DEP_CATEGORIES = { entretien: "Entretien", reparation: "Réparation", pneus: "Pneus", assurance: "Assurance", salaire: "Salaire / primes", amortissement: "Amortissement / location du camion",
+  peage: "Péages", sous_traitance: "Sous-traitance (transporteur)", autre: "Autre dépense" };
+const DEP_GROUPES = { entretien: "entretien", reparation: "entretien", pneus: "entretien", assurance: "fixes", salaire: "fixes", amortissement: "fixes", peage: "autres", autre: "autres", sous_traitance: "autres" };
+const DEP_CIBLES = { vehicule: "Un véhicule", chauffeur: "Un chauffeur", sous_traitant: "Un transporteur sous-traitant", general: "Frais généraux de la flotte" };
+const COL_DEP = { ID:1, DATE:2, DATE_FIN:3, CIBLE:4, REF:5, CATEGORIE:6, MONTANT:7, MENSUEL:8, NOTE:9, PAR:10, TS:11 };
+const DEP_HEADERS = ["ID","Date","DateFin","Cible","Ref","Categorie","MontantFCFA","Mensuel","Note","Par","Ts"];
+function depSheet_() { return chauffeurFeuille_("DEPENSES_FLOTTE", DEP_HEADERS, [2, 3, 5]); }
+CONFIG.PILOTAGE_JOURS_MAX = 92;
+
+function depVue_(r) {
+  return { id: r.ID, date: toIsoDate_(r.DATE), dateFin: toIsoDate_(r.DATE_FIN) || null, cible: r.CIBLE, ref: String(r.REF || ""), categorie: r.CATEGORIE, categorieLabel: DEP_CATEGORIES[r.CATEGORIE] || r.CATEGORIE,
+    montant: Number(r.MONTANT) || 0, mensuel: r.MENSUEL === true || String(r.MENSUEL).toUpperCase() === "TRUE", note: r.NOTE || "", par: r.PAR || "" };
+}
+/** Part d'une dépense qui tombe dans [debut, fin] : ponctuelle = tout ou rien ; mensuelle = proratisée au jour. */
+function depMontantPeriode_(d, debut, fin) {
+  if (!d.mensuel) return d.date >= debut && d.date <= fin ? d.montant : 0;
+  const a = d.date > debut ? d.date : debut, b = d.dateFin && d.dateFin < fin ? d.dateFin : fin;
+  if (a > b) return 0;
+  let tot = 0;
+  for (let t = Date.parse(a + "T00:00:00Z"), e = Date.parse(b + "T00:00:00Z"); t <= e; t += 86400000) {
+    const dt = new Date(t), dim = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+    tot += d.montant / dim;
+  }
+  return tot;
+}
+function norm_(s) { return String(s || "").trim().toUpperCase(); }
+
+function getDepensesFlotte(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const chs = chauffeursCodes_().filter(actifChauffeur_);
+  const transp = {}; rows_(chargementSheet_(), COL_CHG).forEach(function(x) { if (x.TYPE === "sous_traitant" && x.TRANSPORTEUR) transp[String(x.TRANSPORTEUR).trim()] = 1; });
+  const liste = rows_(depSheet_(), COL_DEP).map(depVue_).sort(function(a, b) { return String(b.date).localeCompare(String(a.date)); }).slice(0, 400);
+  const noms = {}; chs.forEach(function(c) { noms[c.ID] = c.NOM; });
+  liste.forEach(function(d) { d.refLabel = d.cible === "chauffeur" ? (noms[d.ref] || d.ref) : d.cible === "general" ? "Flotte" : d.ref; });
+  return { ok: true, depenses: liste, categories: DEP_CATEGORIES, cibles: DEP_CIBLES,
+    refs: { vehicule: plaquesFlotte_().map(function(p) { return { ref: p, libelle: p }; }), chauffeur: chs.map(function(c) { return { ref: c.ID, libelle: c.NOM }; }),
+      sous_traitant: Object.keys(transp).sort().map(function(t) { return { ref: t, libelle: t }; }) } };
+}
+
+function majDepenseFlotte(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const cible = String(params.cible || ""), cat = String(params.categorie || "");
+  if (!DEP_CIBLES[cible]) throw new Error("Indiquez à quoi se rapporte la dépense");
+  if (!DEP_CATEGORIES[cat]) throw new Error("Choisissez la catégorie de dépense");
+  if ((cat === "sous_traitance") !== (cible === "sous_traitant")) throw new Error("La catégorie « Sous-traitance » va avec « Un transporteur sous-traitant » (et inversement)");
+  let ref = String(params.ref || "").trim();
+  if (cible !== "general" && !ref) throw new Error(cible === "vehicule" ? "Choisissez le véhicule" : cible === "chauffeur" ? "Choisissez le chauffeur" : "Indiquez le transporteur");
+  if (cible === "vehicule") ref = ref.toUpperCase();
+  if (cible === "general") ref = "";
+  const montant = Number(String(params.montant).replace(/\s/g, "").replace(",", "."));
+  if (!isFinite(montant) || montant <= 0 || montant > 1e9) throw new Error("Indiquez un montant en FCFA, supérieur à zéro");
+  const date = String(params.date || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || isNaN(Date.parse(date))) throw new Error("Indiquez la date de la dépense");
+  const mensuel = params.mensuel === true || params.mensuel === "true";
+  let dateFin = String(params.dateFin || "").trim();
+  if (!mensuel) dateFin = "";
+  else if (dateFin && (!/^\d{4}-\d{2}-\d{2}$/.test(dateFin) || dateFin < date)) throw new Error("La date de fin doit être après la date de début");
+  const sh = depSheet_(), ex = params.id ? rows_(sh, COL_DEP).find(function(d) { return d.ID === params.id; }) : null;
+  if (params.id && !ex) throw new Error("Dépense introuvable");
+  const ligne = [ex ? ex.ID : genId(), date, dateFin, cible, ref, cat, Math.round(montant), mensuel, String(params.note || "").trim().substring(0, 200), u.NOM || u.EMAIL, now()];
+  if (ex) sh.getRange(ex._row, 1, 1, ligne.length).setValues([ligne]); else sh.appendRow(ligne);
+  const row = ex ? ex._row : sh.getLastRow();
+  sh.getRange(row, COL_DEP.DATE).setNumberFormat("@").setValue(date);
+  sh.getRange(row, COL_DEP.DATE_FIN).setNumberFormat("@").setValue(dateFin);
+  sh.getRange(row, COL_DEP.REF).setNumberFormat("@").setValue(ref);
+  return { ok: true, id: ligne[0] };
+}
+function supprimerDepenseFlotte(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const sh = depSheet_(), r = rows_(sh, COL_DEP).find(function(d) { return d.ID === params.id; });
+  if (!r) throw new Error("Dépense introuvable");
+  sh.deleteRow(r._row);
+  return { ok: true };
+}
+
+function pilotageDonnees_() {
+  const chs = chauffeursCodes_().filter(function(c) { return c.ID; }), plaqueDe = {}; chs.forEach(function(c) { plaqueDe[c.ID] = norm_(c.PLAQUE); });
+  const jourDe = function(v) { return v ? toIsoDate_(new Date(v)) : ""; };
+  return { chs: chs, plaqueDe: plaqueDe, jourDe: jourDe,
+    miss: rows_(misSheet_(), COL_MIS), jours: rows_(journeeSheet_(), COL_JOURNEE), chg: rows_(chargementSheet_(), COL_CHG).map(chargementVue_), pleins: carburantAnalyse_().pleins,
+    deps: rows_(depSheet_(), COL_DEP).map(depVue_), liens: rows_(lienSheet_(), COL_LIEN), acc: rows_(accidentSheet_(), COL_ACC).map(accidentVue_), recs: rows_(recSheet_(), COL_REC) };
+}
+function arr1_(x) { return Math.round(x * 10) / 10; }
+function div_(a, b, nd) { return b > 0 ? Math.round(a / b * (nd || 1)) / (nd || 1) : null; }
+
+/** Coûts de la flotte interne sur [debut, fin] : carburant + dépenses saisies, par véhicule. */
+function coutsInterne_(D, debut, fin) {
+  const dans = function(d) { return d >= debut && d <= fin; };
+  const plaques = plaquesFlotte_();
+  const lignes = {}; plaques.forEach(function(p) { lignes[p] = { plaque: p, carburant: 0, entretien: 0, fixes: 0, autres: 0, generaux: 0, km: 0, livraisons: 0, tonnes: 0 }; });
+  const L = function(p) { return lignes[p] || (lignes[p] = { plaque: p, carburant: 0, entretien: 0, fixes: 0, autres: 0, generaux: 0, km: 0, livraisons: 0, tonnes: 0 }); };
+  D.pleins.forEach(function(x) { if (dans(x.date)) L(norm_(x.plaque)).carburant += x.montant; });
+  D.miss.forEach(function(m) { if (m.STATUT === "livre" && dans(D.jourDe(m.T_LIVRE))) { const p = D.plaqueDe[m.CHAUFFEUR_ID]; if (p) L(p).livraisons++; } });
+  D.jours.forEach(function(j) { if (dans(toIsoDate_(j.DATE))) { const p = D.plaqueDe[j.CHAUFFEUR_ID]; if (p) L(p).km += Number(j.KM_REEL) || 0; } });
+  D.chg.forEach(function(x) { if (x.type === "interne" && dans(x.date)) L(norm_(x.plaque)).tonnes += x.tonnageT; });
+  let generaux = 0, detailCats = {}, aFixes = false;
+  D.deps.forEach(function(d) {
+    if (d.cible === "sous_traitant") return;
+    const m = depMontantPeriode_(d, debut, fin); if (m <= 0) return;
+    detailCats[d.categorie] = (detailCats[d.categorie] || 0) + m;
+    if (DEP_GROUPES[d.categorie] === "fixes") aFixes = true;
+    if (d.cible === "general") { generaux += m; return; }
+    const p = d.cible === "vehicule" ? norm_(d.ref) : D.plaqueDe[d.ref];
+    if (!p) { generaux += m; return; }
+    L(p)[DEP_GROUPES[d.categorie] || "autres"] += m;
+  });
+  const vs = Object.keys(lignes).map(function(k) { return lignes[k]; });
+  const totLiv = vs.reduce(function(a, v) { return a + v.livraisons; }, 0);
+  const actifs = vs.filter(function(v) { return v.livraisons > 0 || v.carburant > 0; });
+  vs.forEach(function(v) {
+    v.generaux = generaux > 0 ? (totLiv > 0 ? generaux * v.livraisons / totLiv : (actifs.length && actifs.indexOf(v) !== -1 ? generaux / actifs.length : 0)) : 0;
+    v.total = v.carburant + v.entretien + v.fixes + v.autres + v.generaux;
+  });
+  const garde = vs.filter(function(v) { return v.total > 0 || v.livraisons > 0 || v.km > 0; }).map(function(v) {
+    return { plaque: v.plaque, carburant: Math.round(v.carburant), entretien: Math.round(v.entretien), fixes: Math.round(v.fixes), autres: Math.round(v.autres), generaux: Math.round(v.generaux), total: Math.round(v.total),
+      km: Math.round(v.km), livraisons: v.livraisons, tonnes: arr1_(v.tonnes), coutLivraison: div_(v.total, v.livraisons, 1), coutTonne: div_(v.total, v.tonnes, 1), coutKm: div_(v.total, v.km, 1) };
+  }).sort(function(a, b) { return b.total - a.total; });
+  const s = function(k) { return garde.reduce(function(a, v) { return a + v[k]; }, 0); };
+  const total = s("total"), liv = s("livraisons"), t = garde.reduce(function(a, v) { return a + v.tonnes; }, 0), km = s("km");
+  return { vehicules: garde, total: total, carburant: s("carburant"), entretien: s("entretien"), fixes: s("fixes"), autres: s("autres"), generaux: s("generaux"), livraisons: liv, tonnes: arr1_(t), km: km,
+    coutLivraison: div_(total, liv, 1), coutTonne: div_(total, t, 1), coutKm: div_(total, km, 1), fixesSaisis: aFixes, categories: Object.keys(detailCats).map(function(k) { return { categorie: k, label: DEP_CATEGORIES[k], montant: Math.round(detailCats[k]) }; }) };
+}
+
+/** Coûts des transporteurs sous-traitants sur [debut, fin]. */
+function coutsSousTraitance_(D, debut, fin) {
+  const dans = function(d) { return d >= debut && d <= fin; };
+  const T = {}, get = function(n) { const k = norm_(n); return T[k] || (T[k] = { transporteur: String(n).trim(), voyages: 0, tonnes: 0, livraisons: 0, cout: 0 }); };
+  D.chg.forEach(function(x) { if (x.type === "sous_traitant" && dans(x.date)) { const o = get(x.transporteur); o.voyages++; o.tonnes += x.tonnageT; o.livraisons += x.nbLivraisons || 0; } });
+  D.deps.forEach(function(d) { if (d.cible === "sous_traitant") { const m = depMontantPeriode_(d, debut, fin); if (m > 0) get(d.ref).cout += m; } });
+  const liste = Object.keys(T).map(function(k) { const o = T[k]; return { transporteur: o.transporteur, voyages: o.voyages, tonnes: arr1_(o.tonnes), livraisons: o.livraisons, cout: Math.round(o.cout),
+    coutVoyage: div_(o.cout, o.voyages, 1), coutTonne: div_(o.cout, o.tonnes, 1), coutLivraison: div_(o.cout, o.livraisons, 1) }; }).sort(function(a, b) { return b.cout - a.cout; });
+  const s = function(k) { return liste.reduce(function(a, v) { return a + v[k]; }, 0); };
+  const cout = s("cout"), ton = s("tonnes"), liv = s("livraisons"), voy = s("voyages");
+  return { transporteurs: liste, cout: cout, tonnes: arr1_(ton), livraisons: liv, voyages: voy, coutTonne: div_(cout, ton, 1), coutLivraison: div_(cout, liv, 1), coutVoyage: div_(cout, voy, 1),
+    sansPrix: liste.filter(function(x) { return x.voyages > 0 && x.cout === 0; }).map(function(x) { return x.transporteur; }) };
+}
+
+function comparaisonInterneSousTraitance_(it, st) {
+  const notes = [];
+  const compare = function(a, b, unite) {
+    if (a === null || b === null || a <= 0) return null;
+    const e = Math.round((b - a) / a * 100);
+    return { interne: a, sousTraitant: b, ecartPct: e, texte: "Par " + unite + ", le sous-traitant coûte " + (e === 0 ? "autant que" : Math.abs(e) + " % " + (e > 0 ? "de plus que" : "de moins que")) + " votre flotte." };
+  };
+  const t = compare(it.coutTonne, st.coutTonne, "tonne"), l = compare(it.coutLivraison, st.coutLivraison, "livraison");
+  if (!it.fixesSaisis) notes.push("Les coûts de la flotte interne sont incomplets : aucun salaire, assurance ni amortissement n'est saisi, seuls le carburant et les dépenses enregistrées sont comptés. La flotte paraît donc moins chère qu'elle ne l'est.");
+  if (st.sansPrix.length) notes.push("Aucun prix n'est saisi pour : " + st.sansPrix.join(", ") + ".");
+  if (st.voyages === 0) notes.push("Aucun voyage de sous-traitant enregistré sur la période.");
+  if (it.tonnes <= 0) notes.push("Aucun tonnage enregistré pour la flotte interne sur la période.");
+  return { parTonne: t, parLivraison: l, notes: notes };
+}
+
+function pilotageMetriques_(D, debut, fin) {
+  const dans = function(d) { return d >= debut && d <= fin; };
+  const mm = D.miss.filter(function(m) { return dans(D.jourDe(m.T_LIVRE || m.T_ECHEC)); });
+  const liv = mm.filter(function(m) { return m.STATUT === "livre"; }), ech = mm.filter(function(m) { return m.STATUT === "echec"; });
+  const avis = D.liens.filter(function(l) { return l.NOTE && l.AVIS_LE && dans(D.jourDe(l.AVIS_LE)); });
+  const it = coutsInterne_(D, debut, fin), st = coutsSousTraitance_(D, debut, fin);
+  const cap = D.chg.filter(function(x) { return x.type === "interne" && dans(x.date) && x.capaciteT > 0; });
+  const nbNc = rows_(getSheet("NON_CONFORMITES"), COL_NC).filter(function(n) { return dans(D.jourDe(n.CREE_LE)); }).length;
+  return { livrees: liv.length, echecs: ech.length, reussitePct: div_(liv.length * 100, liv.length + ech.length, 10), sansBl: liv.filter(function(m) { return String(m.ALERTES || "").indexOf("SANS_BL") !== -1; }).length,
+    avisMoyen: avis.length ? arr1_(avis.reduce(function(a, l) { return a + Number(l.NOTE); }, 0) / avis.length) : null, nbAvis: avis.length,
+    km: it.km, litres: arr1_(D.pleins.filter(function(x) { return dans(x.date); }).reduce(function(a, x) { return a + x.litres; }, 0)), carburant: it.carburant, coutTotal: it.total, coutLivraison: it.coutLivraison, coutTonne: it.coutTonne,
+    tonnes: it.tonnes, remplissagePct: cap.length ? arr1_(cap.reduce(function(a, x) { return a + x.tonnageT; }, 0) / cap.reduce(function(a, x) { return a + x.capaciteT; }, 0) * 100) : null,
+    accidents: D.acc.filter(function(a) { return dans(a.date); }).length, reclamations: D.recs.filter(function(r) { return dans(D.jourDe(r.TS)); }).length, nonConformites: nbNc,
+    sousTraitanceCout: st.cout, sousTraitanceTonnes: st.tonnes };
+}
+
+function getPilotage(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Tableau de bord réservé à l'administrateur et au responsable des chauffeurs");
+  const fin = /^\d{4}-\d{2}-\d{2}$/.test(String(params.dateFin || "")) ? params.dateFin : dakarJour_();
+  let debut = /^\d{4}-\d{2}-\d{2}$/.test(String(params.dateDebut || "")) ? params.dateDebut : dakarJour_(Date.parse(fin + "T12:00:00Z") - 29 * 86400000);
+  if (debut > fin) throw new Error("La date de début doit précéder la date de fin");
+  const nb = joursEntre_(debut, fin) + 1;
+  if (nb > CONFIG.PILOTAGE_JOURS_MAX) debut = dakarJour_(Date.parse(fin + "T12:00:00Z") - (CONFIG.PILOTAGE_JOURS_MAX - 1) * 86400000);
+  const nbJ = joursEntre_(debut, fin) + 1;
+  const finPrec = dakarJour_(Date.parse(debut + "T12:00:00Z") - 86400000), debutPrec = dakarJour_(Date.parse(finPrec + "T12:00:00Z") - (nbJ - 1) * 86400000);
+  const D = pilotageDonnees_();
+  const it = coutsInterne_(D, debut, fin), st = coutsSousTraitance_(D, debut, fin);
+  const serie = [];
+  for (let i = 0; i < nbJ; i++) {
+    const j = dakarJour_(Date.parse(debut + "T12:00:00Z") + i * 86400000);
+    const mj = D.miss.filter(function(m) { return D.jourDe(m.T_LIVRE || m.T_ECHEC) === j; });
+    serie.push({ date: j, livrees: mj.filter(function(m) { return m.STATUT === "livre"; }).length, echecs: mj.filter(function(m) { return m.STATUT === "echec"; }).length,
+      carburant: Math.round(D.pleins.filter(function(x) { return x.date === j; }).reduce(function(a, x) { return a + x.montant; }, 0)) });
+  }
+  const docs = rows_(docSheet_(), COL_DOC).map(function(r) { return docVue_(r, {}); });
+  const ncOuvertes = rows_(getSheet("NON_CONFORMITES"), COL_NC).filter(function(n) { return n.STATUT !== "cloturee"; }).length;
+  const recOuvertes = D.recs.filter(function(r) { return r.STATUT !== "resolue"; }).length;
+  const anomCarb = D.pleins.filter(function(p) { return p.date >= debut && p.date <= fin && p.flags.length; }).length;
+  const aTraiter = [
+    { id: "docs", label: "Documents expirés", n: docs.filter(function(d) { return d.statut === "expire"; }).length, page: "#/flotte/documents", gravite: "rouge" },
+    { id: "docs2", label: "Documents à renouveler sous 30 jours", n: docs.filter(function(d) { return d.statut === "bientot"; }).length, page: "#/flotte/documents", gravite: "orange" },
+    { id: "rec", label: "Réclamations clients à traiter", n: recOuvertes, page: "#/flotte/reclamations", gravite: "rouge" },
+    { id: "nc", label: "Non-conformités ouvertes", n: ncOuvertes, page: "#/non-conformites", gravite: "orange" },
+    { id: "carb", label: "Pleins de carburant suspects (période)", n: anomCarb, page: "#/flotte/carburant", gravite: "orange" },
+    { id: "acc", label: "Accidents déclarés (période)", n: D.acc.filter(function(a) { return a.date >= debut && a.date <= fin; }).length, page: "#/flotte/accidents", gravite: "rouge" },
+  ].filter(function(x) { return x.n > 0; });
+  return { ok: true, debut: debut, fin: fin, debutPrec: debutPrec, finPrec: finPrec, jours: nbJ, actuel: pilotageMetriques_(D, debut, fin), precedent: pilotageMetriques_(D, debutPrec, finPrec),
+    serie: serie, aTraiter: aTraiter, couts: it, sousTraitance: st, comparaison: comparaisonInterneSousTraitance_(it, st), genereLe: now() };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

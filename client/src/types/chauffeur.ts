@@ -682,3 +682,139 @@ export interface Reclamation {
 }
 
 export interface ReclamationsReponse { reclamations: Reclamation[]; ouvertes: number; types: Record<string, string> }
+
+// ─── Lot 3 : pilotage (coûts, interne contre sous-traitants, tableau de bord direction) ───
+
+export type CibleDepense = "vehicule" | "chauffeur" | "sous_traitant" | "general";
+
+export interface DepenseFlotte {
+  id: string;
+  date: string;
+  dateFin: string | null;
+  cible: CibleDepense;
+  ref: string;
+  refLabel: string;
+  categorie: string;
+  categorieLabel: string;
+  montant: number;
+  mensuel: boolean;
+  note: string;
+  par: string;
+}
+
+export interface DepensesReponse {
+  depenses: DepenseFlotte[];
+  categories: Record<string, string>;
+  cibles: Record<CibleDepense, string>;
+  refs: Record<"vehicule" | "chauffeur" | "sous_traitant", { ref: string; libelle: string }[]>;
+}
+
+export interface DepenseInput {
+  acteurEmail: string;
+  id?: string;
+  cible: CibleDepense;
+  ref?: string;
+  categorie: string;
+  montant: number;
+  date: string;
+  mensuel: boolean;
+  dateFin?: string;
+  note?: string;
+}
+
+export interface MetriquesPilotage {
+  livrees: number;
+  echecs: number;
+  reussitePct: number | null;
+  sansBl: number;
+  avisMoyen: number | null;
+  nbAvis: number;
+  km: number;
+  litres: number;
+  carburant: number;
+  coutTotal: number;
+  coutLivraison: number | null;
+  coutTonne: number | null;
+  tonnes: number;
+  remplissagePct: number | null;
+  accidents: number;
+  reclamations: number;
+  nonConformites: number;
+  sousTraitanceCout: number;
+  sousTraitanceTonnes: number;
+}
+
+export interface CoutVehicule {
+  plaque: string;
+  carburant: number;
+  entretien: number;
+  fixes: number;
+  autres: number;
+  generaux: number;
+  total: number;
+  km: number;
+  livraisons: number;
+  tonnes: number;
+  coutLivraison: number | null;
+  coutTonne: number | null;
+  coutKm: number | null;
+}
+
+export interface CoutsInterne {
+  vehicules: CoutVehicule[];
+  total: number;
+  carburant: number;
+  entretien: number;
+  fixes: number;
+  autres: number;
+  generaux: number;
+  livraisons: number;
+  tonnes: number;
+  km: number;
+  coutLivraison: number | null;
+  coutTonne: number | null;
+  coutKm: number | null;
+  fixesSaisis: boolean;
+  categories: { categorie: string; label: string; montant: number }[];
+}
+
+export interface CoutTransporteur {
+  transporteur: string;
+  voyages: number;
+  tonnes: number;
+  livraisons: number;
+  cout: number;
+  coutVoyage: number | null;
+  coutTonne: number | null;
+  coutLivraison: number | null;
+}
+
+export interface CoutsSousTraitance {
+  transporteurs: CoutTransporteur[];
+  cout: number;
+  tonnes: number;
+  livraisons: number;
+  voyages: number;
+  coutTonne: number | null;
+  coutLivraison: number | null;
+  coutVoyage: number | null;
+  sansPrix: string[];
+}
+
+export interface ComparaisonCout { interne: number; sousTraitant: number; ecartPct: number; texte: string }
+
+export interface PilotageReponse {
+  debut: string;
+  fin: string;
+  debutPrec: string;
+  finPrec: string;
+  jours: number;
+  actuel: MetriquesPilotage;
+  precedent: MetriquesPilotage;
+  serie: { date: string; livrees: number; echecs: number; carburant: number }[];
+  aTraiter: { id: string; label: string; n: number; page: string; gravite: "rouge" | "orange" }[];
+  couts: CoutsInterne;
+  sousTraitance: CoutsSousTraitance;
+  comparaison: { parTonne: ComparaisonCout | null; parLivraison: ComparaisonCout | null; notes: string[] };
+  genereLe: string;
+}
