@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRoute } from "wouter";
+import { Logo } from "@/components/Logo";
 import { Camera, CheckCircle2, Clock, Loader2, MapPinned, PackageCheck, Star, Truck, XCircle } from "lucide-react";
 import { api } from "@/api/appsScript";
 import { MapView, type MapMarker } from "@/components/flotte/MapView";
@@ -36,18 +37,15 @@ function rangEtape(statut: StatutMission | undefined): number {
 export function Enveloppe({ children, sousTitre = "Suivi de votre livraison" }: { children: React.ReactNode; sousTitre?: string }) {
   const demo = window.location.hash.includes("/DEMO-");
   return (
-    <div className="min-h-screen bg-slate-100">
+    <div className="ctx-terrain min-h-screen bg-canvas font-sans">
       {demo && <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-semibold text-amber-950">Page de démonstration — données fictives</div>}
-      <header className="bg-[#1a3a5c] px-5 pb-10 pt-6 text-white">
-        <div className="mx-auto flex max-w-xl items-center justify-between">
-          <div>
-            <div className="text-xl font-bold tracking-tight">DMC Sénégal</div>
-            <div className="text-sm text-white/70">{sousTitre}</div>
-          </div>
-          <Truck className="h-8 w-8 text-white/60" aria-hidden />
+      <header className="border-b border-line bg-white px-5 py-3">
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
+          <Logo variante="compact" className="h-9 w-auto" />
+          <div className="text-right text-sm font-semibold text-slate-600">{sousTitre}</div>
         </div>
       </header>
-      <main className="mx-auto -mt-6 max-w-xl space-y-3 px-4 pb-10">{children}</main>
+      <main className="mx-auto mt-4 max-w-xl space-y-3 px-4 pb-10">{children}</main>
       <footer className="px-4 pb-8 text-center text-xs text-slate-500">
         Ce lien est personnel et expire automatiquement. Une question ? Contactez votre commercial DMC.
       </footer>

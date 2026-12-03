@@ -104,22 +104,22 @@ export default function PosteGardePage() {
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <button onClick={() => setScan(true)} className="btn-primary gap-1.5" aria-label="Scanner le bon de livraison">
-              <ScanLine className="h-4 w-4" />
-              <span>Scanner le bon</span>
-            </button>
-            <button
-              onClick={() => refetch()}
-              disabled={isFetching}
-              className="btn-outline gap-1.5"
-              aria-label="Rafraîchir"
-            >
-              <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
-              <span className="hidden sm:inline">Rafraîchir</span>
-            </button>
-          </div>
+          <button
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="btn-outline gap-1.5"
+            aria-label="Rafraîchir"
+          >
+            <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
+            <span className="hidden sm:inline">Rafraîchir</span>
+          </button>
         </div>
+
+        {/* Action principale : scanner le bon du chauffeur */}
+        <button onClick={() => setScan(true)} className="btn-act btn-lg mb-3 min-h-[72px] gap-3 text-xl" aria-label="Scanner le bon de livraison">
+          <ScanLine className="h-7 w-7" />
+          Scanner le bon du chauffeur
+        </button>
 
         {/* Tabs */}
         <div className="md:hidden grid grid-cols-3 gap-1 rounded-ctl bg-slate-100 p-1">
@@ -283,7 +283,7 @@ function Tab({
     <button
       onClick={onClick}
       className={cn(
-        "py-2.5 px-2 text-sm font-medium rounded-md transition-colors flex items-center justify-center gap-1.5",
+        "min-h-[48px] py-2.5 px-2 text-sm font-semibold rounded-ctl transition-colors flex items-center justify-center gap-1.5",
         active ? "bg-white text-brand-900 shadow-sm" : "text-slate-600 hover:text-slate-900",
       )}
     >

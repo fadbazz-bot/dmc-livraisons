@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { cacheSet, persistedCache } from "@/lib/persistentCache";
 import type { Expedition } from "@/types/domain";
 import { PageHeader } from "@/components/PageHeader";
+import { Tuile, RangeeTuiles } from "@/components/Tuile";
 import { Modal } from "@/components/Modal";
 import { StatutBadge } from "@/components/StatutBadge";
 import { useToast } from "@/components/Toast";
@@ -56,6 +57,15 @@ export default function CoordinationPage() {
     ...persistedCache<Expedition[]>("expeditions:coord"),
   });
   const exps = Array.isArray(q.data) ? q.data : [];
+
+  // Bandeau « À traiter » : ce qui demande une décision du coordinateur
+  const email = user?.email ?? "";
+  const qBloquees = useQuery({ queryKey: ["bloquees", email], queryFn: () => api.nonConformites.bloquees(email), enabled: !!email, refetchInterval: 120_000 });
+  const qNc = useQuery({ queryKey: ["non-conformites", email, "2000-01-01"], queryFn: () => api.nonConformites.lister(email, "2000-01-01"), enabled: !!email, refetchInterval: 60_000 });
+  const nBloquees = qBloquees.data?.livraisons.length ?? 0;
+  const ncListe = qNc.data?.liste ?? [];
+  const nAJustifier = ncListe.filter((n) => n.statut === "ouverte" || n.statut === "contestee").length;
+  const nADecider = ncListe.filter((n) => n.statut === "expliquee").length;
   const mySite = user?.site || "";
   const dansSite = (e: Expedition) => !mySite || siteDeZone(e.zone) === mySite;
 
@@ -104,6 +114,16 @@ export default function CoordinationPage() {
       </PageHeader>
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4">
+        <section aria-label="À traiter maintenant">
+          <h2 className="mb-2 text-sm font-semibold text-slate-600">À traiter maintenant</h2>
+          <RangeeTuiles>
+            <Tuile valeur={nBloquees} libelle="Livraisons bloquées" ton={nBloquees > 0 ? "rouge" : "neutre"} href="/non-conformites" />
+            <Tuile valeur={nAJustifier} libelle="Non-conformités à justifier" ton={nAJustifier > 0 ? "orange" : "neutre"} href="/non-conformites" />
+            <Tuile valeur={nADecider} libelle="Justifications à valider" ton={nADecider > 0 ? "orange" : "neutre"} href="/non-conformites" />
+            <Tuile valeur={enAttente.length} libelle="Véhicules attendus à l'entrée" href="/poste-garde" />
+          </RangeeTuiles>
+        </section>
+
         <div className="card p-4">
           <div className="text-sm font-medium text-slate-900 mb-2">Valider à la place d'un agent</div>
           <div className="flex flex-wrap gap-2">

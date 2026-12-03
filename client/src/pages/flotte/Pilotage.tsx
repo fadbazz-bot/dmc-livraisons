@@ -79,6 +79,22 @@ function Synthese({ d }: { d: PilotageReponse }) {
   const e = (k: keyof MetriquesPilotage, bon: "hausse" | "baisse" | "neutre") => <Evolution a={a[k] as number | null} b={p[k] as number | null} bon={bon} />;
   return (
     <div className="space-y-4">
+      <section className="card p-5" aria-label="Bilan de la période">
+        <p className="text-sm text-slate-500">Du {d.debut.slice(8, 10)}/{d.debut.slice(5, 7)} au {d.fin.slice(8, 10)}/{d.fin.slice(5, 7)}</p>
+        <h2 className="mt-1 max-w-3xl text-2xl font-bold leading-snug text-slate-900">
+          {nb(a.livrees)} livraison{a.livrees > 1 ? "s" : ""} pour {fcfa(a.coutTotal)}
+          {a.coutLivraison ? ` : ${fcfa(a.coutLivraison)} par livraison.` : "."}
+        </h2>
+        {a.coutLivraison && p.coutLivraison ? (
+          <p className="mt-2 text-slate-600">
+            {Math.abs(a.coutLivraison - p.coutLivraison) < p.coutLivraison * 0.01
+              ? "C'est stable par rapport à la période précédente."
+              : a.coutLivraison > p.coutLivraison
+                ? `C'est ${nb(((a.coutLivraison - p.coutLivraison) / p.coutLivraison) * 100, 0)} % de plus que sur la période précédente.`
+                : `C'est ${nb(((p.coutLivraison - a.coutLivraison) / p.coutLivraison) * 100, 0)} % de moins que sur la période précédente.`}
+          </p>
+        ) : null}
+      </section>
       {d.aTraiter.length > 0 && (
         <section className="card p-4">
           <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-900"><AlertTriangle className="h-4 w-4 text-amber-600" /> À traiter</h2>

@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Link, useLocation } from "wouter";
-import { LogOut, Truck } from "lucide-react";
+import { ChevronDown, LogOut, Search } from "lucide-react";
+import { Logo } from "@/components/Logo";
 import { useEtatVues, choisirVue } from "@/lib/vues";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
@@ -21,14 +23,9 @@ export function Sidebar() {
   return (
     <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-line bg-white">
       {/* Marque */}
-      <div className="flex items-center gap-3 px-5 h-16 border-b border-line">
-        <div className="h-9 w-9 rounded-ctl bg-brand-800 flex items-center justify-center">
-          <Truck className="h-[18px] w-[18px] text-white" />
-        </div>
-        <div className="leading-tight">
-          <div className="text-[15px] font-semibold text-slate-900">DMC Livraisons</div>
-          <div className="text-xs text-slate-500">DMC Sénégal</div>
-        </div>
+      <div className="border-b border-line px-5 pb-3 pt-4">
+        <Logo className="w-[168px]" />
+        <div className="mt-1 text-[13px] font-semibold text-slate-500">Livraisons · DMC Sénégal</div>
       </div>
 
       {/* Navigation */}
@@ -55,7 +52,7 @@ export function Sidebar() {
                   )}
                 >
                   {active && (
-                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-accent" aria-hidden />
+                    <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r bg-brand-700" aria-hidden />
                   )}
                   <Icon className={cn("h-[18px] w-[18px] shrink-0", active ? "text-brand-700" : "text-slate-400 group-hover:text-slate-600")} />
                   <span className="truncate">{item.label}</span>
@@ -121,34 +118,70 @@ export function Sidebar() {
   );
 }
 
-/** Sous-menu de pages distinctes (ex. Flotte interne), rangé par rubriques. */
+/** Sous-menu de pages distinctes (ex. Flotte interne) : rubriques repliables + recherche. */
 function SousMenuPages({ items, location }: { items: NavChild[]; location: string }) {
   const rubriques = Array.from(new Set(items.map((i) => i.section)));
+  const estPageActive = (c: NavChild) => location === c.to || (c.to === "/flotte/aujourdhui" && location === "/flotte");
+  const rubriqueActive = items.find(estPageActive)?.section;
+  const [bascule, setBascule] = useState<Record<string, boolean>>({});
+  const [q, setQ] = useState("");
+  const terme = q.trim().toLowerCase();
+  const filtre = terme ? items.filter((i) => i.label.toLowerCase().includes(terme) || i.section.toLowerCase().includes(terme)) : items;
+
   return (
-    <div className="ml-[22px] mt-1 mb-2 space-y-2 border-l border-line pl-2">
-      {rubriques.map((r) => (
-        <div key={r} className="space-y-0.5">
-          <div className="px-2.5 pt-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">{r}</div>
-          {items.filter((i) => i.section === r).map((c) => {
-            const actif = location === c.to || (c.to === "/flotte/aujourdhui" && location === "/flotte");
-            const Icon = c.icon;
-            return (
-              <Link
-                key={c.to}
-                href={c.to}
-                aria-current={actif ? "page" : undefined}
-                className={cn(
-                  "flex items-center gap-2 rounded-ctl px-2.5 py-1.5 text-[13px] transition-colors",
-                  actif ? "bg-brand-50 font-medium text-brand-800" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
-                )}
-              >
-                <Icon className={cn("h-3.5 w-3.5 shrink-0", actif ? "text-brand-700" : "text-slate-400")} />
-                <span className="truncate">{c.label}</span>
-              </Link>
-            );
-          })}
-        </div>
-      ))}
+    <div className="ml-[22px] mt-1 mb-2 space-y-1 border-l border-line pl-2">
+      <label className="relative block px-1 pb-1">
+        <span className="sr-only">Chercher un écran</span>
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-[60%] text-slate-400" aria-hidden />
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Chercher un écran…"
+          className="w-full rounded-ctl border border-line bg-white py-1.5 pl-8 pr-2 text-[13px] placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-200"
+        />
+      </label>
+      {terme && filtre.length === 0 && <div className="px-2.5 py-1 text-[13px] text-slate-500">Aucun écran trouvé.</div>}
+      {rubriques.map((r) => {
+        const pages = filtre.filter((i) => i.section === r);
+        if (pages.length === 0) return null;
+        const ouverte = terme ? true : (bascule[r] ?? r === rubriqueActive);
+        return (
+          <div key={r} className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => setBascule((b) => ({ ...b, [r]: !ouverte }))}
+              aria-expanded={ouverte}
+              className="flex w-full items-center justify-between rounded-ctl px-2.5 py-1.5 text-left text-[13px] font-semibold text-slate-600 hover:bg-slate-50"
+            >
+              <span>{r}</span>
+              <span className="flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+                {pages.length}
+                <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", ouverte && "rotate-180")} aria-hidden />
+              </span>
+            </button>
+            {ouverte &&
+              pages.map((c) => {
+                const actif = estPageActive(c);
+                const Icon = c.icon;
+                return (
+                  <Link
+                    key={c.to}
+                    href={c.to}
+                    aria-current={actif ? "page" : undefined}
+                    className={cn(
+                      "flex items-center gap-2 rounded-ctl px-2.5 py-1.5 text-[13px] transition-colors",
+                      actif ? "bg-brand-50 font-medium text-brand-800" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900",
+                    )}
+                  >
+                    <Icon className={cn("h-3.5 w-3.5 shrink-0", actif ? "text-brand-700" : "text-slate-400")} />
+                    <span className="truncate">{c.label}</span>
+                  </Link>
+                );
+              })}
+          </div>
+        );
+      })}
     </div>
   );
 }

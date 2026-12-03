@@ -13,6 +13,30 @@
  */
 
 @layer base {
+  /* Bureau (style A) : bords nets, pas d'ombre, Barlow. Terrain (style B) : voir .ctx-terrain plus bas. */
+  :root {
+    --font-corps: "Barlow";
+    --font-titre: "Barlow Semi Condensed";
+    --c-canvas: #F1F2EF;
+    --c-line: #D9DCD6;
+    --r-card: 8px;
+    --r-ctl: 8px;
+    --shadow-card: none;
+  }
+  /* Terrain (chauffeur, poste de garde, showroom, suivi client) : plus doux, plus gros, une action orange */
+  .ctx-terrain {
+    --font-corps: "Manrope";
+    --font-titre: "Manrope";
+    --c-canvas: #F3F5F9;
+    --c-line: #DDE3EC;
+    --r-card: 16px;
+    --r-ctl: 12px;
+    --shadow-card: 0 1px 3px rgba(20, 38, 74, 0.08);
+    font-family: "Manrope", ui-sans-serif, system-ui, sans-serif;
+  }
+  h1, h2 {
+    font-family: var(--font-titre), "Barlow Semi Condensed", system-ui, sans-serif;
+  }
   html {
     -webkit-text-size-adjust: 100%;
   }
@@ -47,6 +71,30 @@
   }
   .btn-danger {
     @apply bg-red-600 text-white shadow-card hover:bg-red-700 active:bg-red-800;
+  }
+  /* Action principale du moment : une seule par écran */
+  .btn-act {
+    @apply inline-flex items-center justify-center gap-2 rounded-ctl bg-signal px-5 py-3 text-base font-bold text-signal-ink transition-colors hover:brightness-95 active:brightness-90 disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-lg {
+    @apply min-h-[56px] w-full text-lg;
+  }
+  /* Terrain : boutons de 48 px minimum, action principale orange */
+  .ctx-terrain .btn-primary,
+  .ctx-terrain .btn-act {
+    @apply bg-action text-white hover:bg-action-700 active:bg-action-700 hover:brightness-100;
+  }
+  .ctx-terrain .btn-primary,
+  .ctx-terrain .btn-outline,
+  .ctx-terrain .btn-danger,
+  .ctx-terrain .btn-act {
+    @apply min-h-[48px] text-[0.95rem] font-semibold;
+  }
+  .ctx-terrain .btn-lg {
+    @apply min-h-[58px] text-lg font-bold;
+  }
+  .ctx-terrain .input {
+    @apply min-h-[48px] text-base;
   }
 
   /* ── Surfaces ──────────────────────────────────────── */

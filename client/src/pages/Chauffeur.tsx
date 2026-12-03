@@ -58,6 +58,7 @@ export default function ChauffeurPage() {
   const [accident, setAccident] = useState(false);
   const [scanPour, setScanPour] = useState<MissionChauffeur | null>(null);
   const [bonsScannes, setBonsScannes] = useState<Set<string>>(new Set());
+  const [ouverte, setOuverte] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch, isFetching } = useQuery({
     queryKey: ["chauffeur-missions", email],
@@ -259,6 +260,45 @@ export default function ChauffeurPage() {
   const gps = data?.gps;
   const silenceMin = data?.params.silenceMin ?? 10;
   const gpsCoupe = journeeActive && (!gps || gps.ageMin > silenceMin);
+  // Écran « Ma journée » : la livraison en cours d'abord, puis les suivantes, puis les terminées
+  const estFini = (m: MissionChauffeur) => ["livre", "echec"].includes(statutDe.get(m.expId) ?? m.statut);
+  const priorite = (m: MissionChauffeur) => ({ arrive: 0, recupere: 1, a_recuperer: 2 } as Record<string, number>)[statutDe.get(m.expId) ?? m.statut] ?? 3;
+  const aFaire = missions.map((m, i) => ({ m, i })).filter(({ m }) => !estFini(m)).sort((a, b) => priorite(a.m) - priorite(b.m) || a.i - b.i).map(({ m }) => m);
+  const terminees = missions.filter(estFini);
+  const prochaine = aFaire[0];
+  const suivantes = aFaire.slice(1);
+  const prenom = (data?.chauffeur.nom ?? "").split(/\s+/)[0];
+
+  const carteMission = (m: MissionChauffeur, miseEnAvant = false) => (
+          <CarteMission
+            key={m.expId}
+            miseEnAvant={miseEnAvant}
+            m={m}
+            statut={statutDe.get(m.expId) ?? m.statut}
+            journeeActive={journeeActive}
+            occupe={occupe}
+            bonScanne={bonsScannes.has(m.expId)}
+            onScanBon={() => setScanPour(m)}
+            onLien={() => partagerLien(m)}
+            onRecupere={() => agir(`Récupéré ${m.client}`, "recupere", [m.expId])}
+            onArrive={async () => {
+              if (m.point && !demoActif()) {
+                // Prévient avant d'envoyer : le serveur refusera de toute façon si on est trop loin
+                try {
+                  const p = await positionPrecise(10000);
+                  const d = distanceM(p, m.point);
+                  if (d > m.point.rayon + Math.min(p.accuracy, 100)) {
+                    toast.error(`Vous êtes à ${formatDistance(d)} de l'adresse du client. Rapprochez-vous pour valider l'arrivée.`);
+                    return;
+                  }
+                } catch { /* la vérification serveur fera foi */ }
+              }
+              await agir(`Arrivé chez ${m.client}`, "arrive", [m.expId]);
+            }}
+            onLivre={() => setLivraison(m)}
+            onEchec={() => setEchec(m)}
+          />
+  );
 
   if (error) {
     return (
@@ -275,12 +315,15 @@ export default function ChauffeurPage() {
   return (
     <div className="flex h-full flex-col">
       <PageHeader
-        title={data ? data.chauffeur.nom : "Mes livraisons"}
+        title={data ? `Bonjour ${prenom}` : "Mes livraisons"}
         subtitle={data ? `${data.chauffeur.plaque} · ${new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", timeZone: "Africa/Dakar" })}` : undefined}
         actions={
-          <button className="btn-outline" onClick={() => refetch()} disabled={isFetching} aria-label="Actualiser">
-            {isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Actualiser"}
-          </button>
+          <>
+            {journeeActive && (gpsCoupe ? <span className="badge-danger">GPS coupé</span> : gps ? <span className="badge-success">GPS actif</span> : null)}
+            <button className="btn-outline" onClick={() => refetch()} disabled={isFetching} aria-label="Actualiser">
+              {isFetching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Actualiser"}
+            </button>
+          </>
         }
       />
       <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6">
@@ -311,6 +354,25 @@ export default function ChauffeurPage() {
           <Bandeau ton="amber" icone={<BatteryLow className="h-4 w-4" />}>Batterie à {Math.round(gps.batterie)} % : branchez l'appareil, sinon le suivi s'arrêtera.</Bandeau>
         )}
 
+        {/* Progression du jour */}
+        {missions.length > 0 && (
+          <div className="card p-3.5">
+            <div className="flex items-center justify-between gap-2 text-sm">
+              <strong className="text-slate-900">
+                {terminees.length} livraison{terminees.length > 1 ? "s" : ""} faite{terminees.length > 1 ? "s" : ""} sur {missions.length}
+              </strong>
+              {journeeActive && data?.journee?.debut && <span className="text-slate-500">Départ {heure(data.journee.debut)}</span>}
+            </div>
+            <div className="mt-2 flex gap-1.5" aria-hidden>
+              {[...terminees, ...aFaire].map((m) => (
+                <i key={m.expId} className={cn("h-2 flex-1 rounded-full", estFini(m) ? "bg-ok" : m === prochaine ? "bg-action" : "bg-slate-200")} />
+              ))}
+            </div>
+          </div>
+        )}
+
+        {!journeeActive && (
+          <>
         {/* Journée */}
         <div className="card flex items-center justify-between gap-3 p-4">
           <div className="min-w-0">
@@ -335,6 +397,93 @@ export default function ChauffeurPage() {
           )}
         </div>
 
+          </>
+        )}
+
+        {data?.retours && data.retours.length > 0 && <RetoursChauffeur email={email} retours={data.retours} />}
+
+        {isLoading && <p className="py-8 text-center text-sm text-slate-500">Chargement…</p>}
+        {data && missions.length === 0 && (
+          <div className="card p-8 text-center text-sm text-slate-500">Aucune livraison ne vous est attribuée pour aujourd'hui.</div>
+        )}
+
+        {journeeActive && aRecuperer.length >= 2 && (
+          <button
+            className="btn-primary w-full gap-2"
+            disabled={!!occupe}
+            onClick={() => agir(`Récupéré (${aRecuperer.length})`, "recupere", aRecuperer.map((m) => m.expId), {}, "tous")}
+          >
+            <PackageCheck className="h-4 w-4" /> J'ai tout récupéré ({aRecuperer.length} livraisons)
+          </button>
+        )}
+
+        {prochaine && (
+          <section aria-label="Prochaine livraison" className="space-y-1.5">
+            <h2 className="text-sm font-semibold text-slate-600">{statutDe.get(prochaine.expId) === "arrive" ? "Vous êtes sur place" : "Prochaine livraison"}</h2>
+            {carteMission(prochaine, true)}
+          </section>
+        )}
+
+        {suivantes.length > 0 && (
+          <section aria-label="Ensuite" className="space-y-1.5">
+            <h2 className="text-sm font-semibold text-slate-600">Ensuite</h2>
+            <div className="space-y-2">
+              {suivantes.map((m) =>
+                ouverte === m.expId ? (
+                  carteMission(m)
+                ) : (
+                  <button key={m.expId} type="button" onClick={() => setOuverte(m.expId)} className="card flex w-full items-center gap-3 p-3.5 text-left" aria-label={`Voir la livraison ${m.client}`}>
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-700">{m.rang ?? aFaire.indexOf(m) + 1}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-semibold text-slate-900">{m.client}</span>
+                      <span className="block truncate text-sm text-slate-500">{m.adresse || `Commande ${m.numCmd}`}</span>
+                    </span>
+                    {m.urgent && <span className="badge-danger">Urgent</span>}
+                  </button>
+                ),
+              )}
+            </div>
+          </section>
+        )}
+
+        {terminees.length > 0 && (
+          <details className="card p-3.5">
+            <summary className="cursor-pointer text-sm font-semibold text-slate-600">Livraisons terminées ({terminees.length})</summary>
+            <div className="mt-3 space-y-2">{terminees.map((m) => carteMission(m))}</div>
+          </details>
+        )}
+
+        {journeeActive && (
+          <>
+        {/* Journée */}
+        <div className="card flex items-center justify-between gap-3 p-4">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 text-sm font-medium text-slate-900">
+              <Truck className="h-4 w-4 text-slate-500" />
+              {journeeActive ? "Journée en cours" : data?.journee?.fin ? "Journée terminée" : "Journée non démarrée"}
+            </div>
+            <p className="mt-0.5 text-xs text-slate-500">
+              {journeeActive && data?.journee?.debut && `Démarrée à ${heure(data.journee.debut)} · `}
+              {data?.journee?.fin && data.journee.kmReel !== null && `${data.journee.kmReel} km parcourus · `}
+              {gps ? `GPS : position reçue il y a ${gps.ageMin} min` : "GPS : aucune position reçue"}
+            </p>
+          </div>
+          {journeeActive ? (
+            <button className="btn-outline gap-2" disabled={occupe === "journee"} onClick={terminerJournee}>
+              <StopCircle className="h-4 w-4" /> Terminer
+            </button>
+          ) : (
+            <button className="btn-primary gap-2" disabled={occupe === "journee"} onClick={() => journee("start")}>
+              <PlayCircle className="h-4 w-4" /> Démarrer ma journée
+            </button>
+          )}
+        </div>
+
+          </>
+        )}
+
+        <section aria-label="Mon camion" className="space-y-2">
+          <h2 className="text-sm font-semibold text-slate-600">Mon camion</h2>
         {journeeActive && vehicule && (
           <div className="grid grid-cols-2 gap-2">
             <button
@@ -356,60 +505,15 @@ export default function ChauffeurPage() {
             </button>
           </div>
         )}
+        {journeeActive && missions.filter((m) => ["a_recuperer", "recupere"].includes(statutDe.get(m.expId) ?? m.statut)).length >= 2 && <TourneeCard email={email} />}
+
         <button
           className="flex w-full items-center justify-center gap-2 rounded-ctl border border-red-300 bg-white p-3 text-sm font-semibold text-red-700 hover:bg-red-50"
           onClick={() => setAccident(true)}
         >
           <Siren className="h-4 w-4" /> Déclarer un accident
         </button>
-        {journeeActive && missions.filter((m) => ["a_recuperer", "recupere"].includes(statutDe.get(m.expId) ?? m.statut)).length >= 2 && <TourneeCard email={email} />}
-
-        {data?.retours && data.retours.length > 0 && <RetoursChauffeur email={email} retours={data.retours} />}
-
-        {isLoading && <p className="py-8 text-center text-sm text-slate-500">Chargement…</p>}
-        {data && missions.length === 0 && (
-          <div className="card p-8 text-center text-sm text-slate-500">Aucune livraison ne vous est attribuée pour aujourd'hui.</div>
-        )}
-
-        {journeeActive && aRecuperer.length >= 2 && (
-          <button
-            className="btn-primary w-full gap-2"
-            disabled={!!occupe}
-            onClick={() => agir(`Récupéré (${aRecuperer.length})`, "recupere", aRecuperer.map((m) => m.expId), {}, "tous")}
-          >
-            <PackageCheck className="h-4 w-4" /> J'ai tout récupéré ({aRecuperer.length} livraisons)
-          </button>
-        )}
-
-        {missions.map((m) => (
-          <CarteMission
-            key={m.expId}
-            m={m}
-            statut={statutDe.get(m.expId) ?? m.statut}
-            journeeActive={journeeActive}
-            occupe={occupe}
-            bonScanne={bonsScannes.has(m.expId)}
-            onScanBon={() => setScanPour(m)}
-            onLien={() => partagerLien(m)}
-            onRecupere={() => agir(`Récupéré ${m.client}`, "recupere", [m.expId])}
-            onArrive={async () => {
-              if (m.point && !demoActif()) {
-                // Prévient avant d'envoyer : le serveur refusera de toute façon si on est trop loin
-                try {
-                  const p = await positionPrecise(10000);
-                  const d = distanceM(p, m.point);
-                  if (d > m.point.rayon + Math.min(p.accuracy, 100)) {
-                    toast.error(`Vous êtes à ${formatDistance(d)} de l'adresse du client. Rapprochez-vous pour valider l'arrivée.`);
-                    return;
-                  }
-                } catch { /* la vérification serveur fera foi */ }
-              }
-              await agir(`Arrivé chez ${m.client}`, "arrive", [m.expId]);
-            }}
-            onLivre={() => setLivraison(m)}
-            onEchec={() => setEchec(m)}
-          />
-        ))}
+        </section>
       </div>
 
       {chargement && vehicule && (
@@ -499,7 +603,7 @@ const ETAPES: { id: StatutMission; label: string }[] = [
 function CarteMission(props: {
   m: MissionChauffeur; statut: StatutMission; journeeActive: boolean; occupe: string | null;
   onRecupere: () => void; onArrive: () => void; onLivre: () => void; onEchec: () => void;
-  bonScanne: boolean; onScanBon: () => void; onLien: () => void;
+  bonScanne: boolean; onScanBon: () => void; onLien: () => void; miseEnAvant?: boolean;
 }) {
   const { m, statut, journeeActive, occupe } = props;
   const termine = statut === "livre" || statut === "echec";
@@ -509,11 +613,11 @@ function CarteMission(props: {
     ? `https://www.google.com/maps/dir/?api=1&destination=${m.point.lat},${m.point.lon}&travelmode=driving`
     : `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(m.adresse || m.client)}&travelmode=driving`;
   return (
-    <div className={cn("card p-4", termine && "opacity-80")}>
+    <div className={cn("card p-4", termine && "opacity-80", props.miseEnAvant && !termine && "border-2 border-brand-700 p-5")}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="truncate text-base font-semibold text-slate-900">{m.client}</h3>
+            <h3 className={cn("truncate font-semibold text-slate-900", props.miseEnAvant && !termine ? "text-2xl" : "text-base")}>{m.client}</h3>
             {m.rang && statut !== "livre" && statut !== "echec" && <span className="rounded-full bg-brand-700 px-2 py-0.5 text-xs font-semibold text-white" title="Ordre de visite conseillé">N° {m.rang}</span>}
             {m.urgent && <span className="badge-danger">Urgent</span>}
             {statut === "livre" && <span className="badge-success">Livré {heure(m.tLivre)}</span>}
@@ -568,7 +672,7 @@ function CarteMission(props: {
                   <ScanLine className="h-4 w-4" /> Scanner le bon (vérifier la commande)
                 </button>
               )}
-              <button className="btn-primary w-full gap-2 !py-3" disabled={occupee || !journeeActive} onClick={props.onRecupere}>
+              <button className="btn-primary btn-lg gap-2" disabled={occupee || !journeeActive} onClick={props.onRecupere}>
                 {occupe ? <Loader2 className="h-4 w-4 animate-spin" /> : <PackageCheck className="h-4 w-4" />} J'ai récupéré la marchandise
               </button>
             </>
@@ -580,17 +684,17 @@ function CarteMission(props: {
           )}
           {statut === "recupere" && (
             <>
-              <a href={itineraire} target="_blank" rel="noreferrer" className="btn-outline w-full gap-2 !py-3">
+              <a href={itineraire} target="_blank" rel="noreferrer" className="btn-outline w-full gap-2">
                 <Navigation className="h-4 w-4" /> Itinéraire
               </a>
-              <button className="btn-primary w-full gap-2 !py-3" disabled={occupee} onClick={props.onArrive}>
+              <button className="btn-primary btn-lg gap-2" disabled={occupee} onClick={props.onArrive}>
                 {occupe ? <Loader2 className="h-4 w-4 animate-spin" /> : <MapPin className="h-4 w-4" />} Je suis arrivé chez le client
               </button>
             </>
           )}
           {statut === "arrive" && (
             <>
-              <button className="btn-primary w-full gap-2 !py-3" disabled={occupee} onClick={props.onLivre}>
+              <button className="btn-primary btn-lg gap-2" disabled={occupee} onClick={props.onLivre}>
                 <CheckCircle2 className="h-4 w-4" /> Livraison effectuée
               </button>
               <button className="btn-outline w-full gap-2" disabled={occupee} onClick={props.onEchec}>

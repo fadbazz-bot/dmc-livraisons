@@ -4,7 +4,9 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"IBM Plex Sans"', "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        // Bureau : Barlow. Terrain (téléphone) : Manrope, voir .ctx-terrain dans index.css
+        sans: ["var(--font-corps)", "Barlow", "ui-sans-serif", "system-ui", "-apple-system", "Segoe UI", "sans-serif"],
+        titre: ["var(--font-titre)", '"Barlow Semi Condensed"', "Barlow", "system-ui", "sans-serif"],
         mono: ['"IBM Plex Mono"', "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       colors: {
@@ -35,15 +37,19 @@ export default {
         warn: "#B45309",
         bad: "#B91C1C",
         // Surfaces
-        canvas: "#F4F6F8",
-        line: "#E2E7EC",
+        canvas: "var(--c-canvas)",
+        line: "var(--c-line)",
+        // Jaune signal : réservé à l'action principale du moment (bureau)
+        signal: { DEFAULT: "#F7B900", ink: "#1A1300" },
+        // Orange d'action (terrain) : texte blanc, contraste 5,2:1
+        action: { DEFAULT: "#C2410C", 700: "#9A3412" },
       },
       borderRadius: {
-        card: "12px",
-        ctl: "8px",
+        card: "var(--r-card)",
+        ctl: "var(--r-ctl)",
       },
       boxShadow: {
-        card: "0 1px 2px rgba(20, 44, 71, 0.05)",
+        card: "var(--shadow-card)",
         pop: "0 12px 32px -8px rgba(20, 44, 71, 0.22), 0 2px 6px rgba(20, 44, 71, 0.08)",
       },
       animation: {

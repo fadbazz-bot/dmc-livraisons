@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { Ellipsis, LogOut, X } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { Logo } from "@/components/Logo";
 import { cn } from "@/lib/cn";
 import { ROLE_LABELS, estActif, initiales, navPourUtilisateur } from "@/lib/nav";
 
@@ -13,10 +14,8 @@ export function MobileTopBar() {
   return (
     <header className="md:hidden sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-white/95 px-4 backdrop-blur">
       <div className="flex items-center gap-2.5">
-        <div className="h-8 w-8 rounded-ctl bg-brand-800 flex items-center justify-center text-white text-xs font-semibold">
-          DMC
-        </div>
-        <span className="text-[15px] font-semibold text-slate-900">Livraisons</span>
+        <Logo variante="compact" className="h-8 w-auto" />
+        <span className="text-[15px] font-semibold text-slate-600">Livraisons</span>
       </div>
       <button
         onClick={() => setOpen((v) => !v)}

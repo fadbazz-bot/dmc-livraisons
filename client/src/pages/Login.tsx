@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Truck, KeyRound, AlertCircle } from "lucide-react";
+import { KeyRound, AlertCircle } from "lucide-react";
+import { Logo } from "@/components/Logo";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 import { DemoPicker } from "@/components/DemoPicker";
@@ -86,14 +87,8 @@ export default function LoginPage() {
     <div className="min-h-[100dvh] bg-canvas lg:grid lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
       {/* Panneau de présentation (grands écrans) : le parcours réel d'une expédition */}
       <aside className="hidden lg:flex flex-col justify-between bg-brand-900 px-12 py-14 text-brand-100">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-ctl bg-white/10 flex items-center justify-center">
-            <Truck className="h-5 w-5 text-white" />
-          </div>
-          <div className="leading-tight">
-            <div className="text-base font-semibold text-white">DMC Livraisons</div>
-            <div className="text-sm text-brand-300">DMC Sénégal</div>
-          </div>
+        <div className="w-fit rounded-card bg-white px-6 py-4">
+          <Logo className="w-[220px]" />
         </div>
 
         <div>
@@ -121,14 +116,8 @@ export default function LoginPage() {
       {/* Formulaire */}
       <main className="flex min-h-[100dvh] items-center justify-center px-4 py-10 lg:min-h-0">
         <div className="w-full max-w-sm animate-in">
-          <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <div className="h-10 w-10 rounded-ctl bg-brand-800 flex items-center justify-center">
-              <Truck className="h-5 w-5 text-white" />
-            </div>
-            <div className="leading-tight">
-              <div className="text-base font-semibold text-slate-900">DMC Livraisons</div>
-              <div className="text-sm text-slate-500">Suivi des expéditions</div>
-            </div>
+          <div className="mb-8 lg:hidden">
+            <Logo className="w-[200px]" />
           </div>
 
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Connexion</h1>
