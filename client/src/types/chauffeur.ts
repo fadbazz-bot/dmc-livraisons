@@ -156,7 +156,7 @@ export interface ConfigGps {
 export type TypeAlerte =
   | "GPS_COUPE" | "ARRET_PROLONGE" | "TRAJET_LONG" | "HORS_ZONE" | "BATTERIE" | "JOURNEE_NON_DEMARREE"
   | "VEHICULE" | "ENTRETIEN" | "RESERVE" | "AVIS_NEGATIF" | "KM_INCOHERENT"
-  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART" | "DOCUMENT" | "CARBURANT" | "CHECKLIST";
+  | "ACCIDENT" | "SURCHARGE" | "PROPRETE" | "KM_ECART" | "DOCUMENT" | "CARBURANT" | "CHECKLIST" | "RDV" | "RECLAMATION";
 
 export interface AlerteFlotte {
   at: string;
@@ -332,6 +332,7 @@ export interface SuiviClientReponse {
   echecMotif?: string;
   avis?: { note: number } | null;
   expireLe?: string;
+  reclamation?: { possible: boolean; nb: number; max: number; types: Record<string, string> };
 }
 
 // ─── Tonnage / remplissage, accidents, rapport quotidien ─────────────────────
@@ -583,3 +584,101 @@ export interface ExportMensuel {
   accidents: Accident[];
   anomaliesCarburant: Record<string, string | number | null>[];
 }
+
+// ─── Lot 2 : relation client ─────────────────────────────────────────────────
+
+export type CanalNotif = "aucun" | "twilio_sms" | "twilio_whatsapp" | "webhook";
+export type TypeMessageClient = "en_route" | "livre" | "rdv" | "rdv_confirme";
+export type StatutMessage = "envoye" | "echec" | "non_configure" | "sans_numero" | "simulation" | "ignore";
+
+export interface ParamsNotifications {
+  canal: CanalNotif;
+  auto: boolean;
+  pret: boolean;
+  twilioConfigure: boolean;
+  expediteur: string;
+  webhookConfigure: boolean;
+  modeles: Record<TypeMessageClient, string>;
+  modelesDefaut: Record<TypeMessageClient, string>;
+  libelles: Record<string, string>;
+  variables: string[];
+  peutModifier: boolean;
+}
+
+export interface ParamsNotificationsInput {
+  acteurEmail: string;
+  canal?: CanalNotif;
+  auto?: boolean;
+  twilioSid?: string;
+  twilioToken?: string;
+  expediteur?: string;
+  webhookUrl?: string;
+  modeles?: Record<string, string>;
+}
+
+export interface MessageClient {
+  id: string;
+  at: string | null;
+  expId: string;
+  client: string;
+  telephone: string;
+  canal: string;
+  type: string;
+  typeLabel: string;
+  message: string;
+  statut: StatutMessage;
+  erreur: string;
+  par: string;
+}
+
+export interface ResultatMessage {
+  statut: StatutMessage;
+  message: string;
+  telephone: string;
+  erreur?: string;
+  lien: string;
+  lienWhatsApp: string;
+}
+
+export interface RdvInfo { id: string; date: string; creneau: string; creneauLabel: string; source: string }
+
+export interface RdvClientReponse {
+  ok: boolean;
+  motif?: "invalide" | "expire" | "revoque";
+  client?: string;
+  numCmd?: string;
+  deja?: "en_cours" | "livre" | null;
+  actuel?: RdvInfo | null;
+  creneaux?: Record<string, string>;
+  jours?: { date: string; creneaux: { id: string; label: string; libre: boolean }[] }[];
+}
+
+export interface LigneRdv {
+  expId: string;
+  client: string;
+  numCmd: string;
+  telephone: string;
+  datePrevue: string | null;
+  chauffeur: string;
+  rdv: RdvInfo | null;
+}
+
+export interface RendezVousReponse { aPlanifier: LigneRdv[]; pris: LigneRdv[]; creneaux: Record<string, string>; capacite: number }
+
+export interface Reclamation {
+  id: string;
+  at: string | null;
+  expId: string;
+  client: string;
+  type: string;
+  typeLabel: string;
+  description: string;
+  telephone: string;
+  fichier: string;
+  statut: "nouvelle" | "en_cours" | "resolue";
+  ncId: string;
+  suite: string;
+  chauffeur: string;
+}
+
+export interface ReclamationsReponse { reclamations: Reclamation[]; ouvertes: number; types: Record<string, string> }

@@ -16,7 +16,7 @@ import type { FriseLivraison, NonConformite } from "@/api/appsScript";
 import { calculerDatePrevueLocale } from "@/lib/flotte";
 import { categorieZone, siteDeZone } from "@/lib/portee";
 import { CHAUFFEURS, CLIENTS, SITE_DAKAR, SITE_DIAM, telephoneClient } from "./donnees";
-import { etat, prochainId, reinitialiser, sauver, siteDeChauffeur, type ExpD, type MissionD } from "./etat";
+import { MODELES_MESSAGES, etat, prochainId, reinitialiser, sauver, siteDeChauffeur, type ExpD, type MissionD } from "./etat";
 import { J, MIN, chemin, distanceKm, encoderPolyline, iso, imagePhoto, imageSignature, jourDe, longueurKm, ondulationPour, pdfDataUrl, pointSur, type Pt } from "./outils";
 
 // ─── Utilitaires ───────────────────────────────────────────────────────────────
@@ -61,6 +61,14 @@ function internes(): ExpD[] {
 }
 function missionsDe(chId: string): ExpD[] {
   return internes().filter((e) => e.chauffeurFlotteId === chId);
+}
+const CRENEAUX_RDV: Record<string, string> = { matin: "Matin (8 h – 12 h)", apres_midi: "Après-midi (14 h – 17 h)" };
+const TYPES_RECLAMATION: Record<string, string> = { manquant: "Marchandise manquante", abime: "Marchandise abîmée", retard: "Retard ou problème de rendez-vous", chauffeur: "Comportement du chauffeur", autre: "Autre problème" };
+function paramsNotif() {
+  const n = etat().notif;
+  return { ok: true, canal: n.canal, auto: n.auto, pret: n.canal !== "aucun", twilioConfigure: false, expediteur: "", webhookConfigure: false, modeles: n.modeles, modelesDefaut: MODELES_MESSAGES,
+    libelles: { en_route: "Livraison en route", livre: "Livraison effectuée", rdv: "Proposition de rendez-vous", rdv_confirme: "Rendez-vous confirmé" },
+    variables: ["{client}", "{commande}", "{chauffeur}", "{lien}", "{date}", "{creneau}"], peutModifier: true };
 }
 function aujourdhui(): string {
   return jourDe(Date.now());
@@ -1427,6 +1435,7 @@ async function traiter(action: string, p: any): Promise<any> {
         etapes: { recupere: m?.tRecupere ?? null, arrive: m?.tArrive ?? null, livre: m?.tLivre ?? null, echec: m?.tEchec ?? null },
         chauffeur: ch ? { prenom: ch.nom.split(" ")[0], plaque: ch.plaque } : undefined, position: null, destination: dest, eta: null,
         echecMotif: m?.echecMotif, avis: s.avis[e.id] ? { note: s.avis[e.id].note } : null, expireLe: iso(now + 14 * 3600000),
+        reclamation: { possible: m?.statut === "livre", nb: s.reclamations.filter((r) => r.expId === e.id).length, max: 3, types: TYPES_RECLAMATION },
       };
       if (m?.statut === "recupere" && ch) {
         const { p: prog, reste } = avancement(m, e, now);
@@ -1445,6 +1454,90 @@ async function traiter(action: string, p: any): Promise<any> {
         const e = s.exps.find((x) => x.id === expId);
         s.alertes.unshift({ at: iso(now), type: "AVIS_NEGATIF", chauffeur: e?.chauffeur ?? "", expId, titre: "Avis client négatif", texte: `Note ${p.note}/5 : « ${p.commentaire ?? ""} »` });
       }
+      sauver();
+      return { ok: true };
+    }
+
+    case "getRdvClient": {
+      const e = s.exps.find((x) => x.id === String(p.token || "").replace(/^DEMO-/, "") && x.modeLivraison === "interne");
+      if (!e) return { ok: false, motif: "invalide" };
+      const m = e.mission;
+      const act = s.rdvs.find((r) => r.expId === e.id);
+      const base = { ok: true, client: e.nomClient, numCmd: e.numCmdNav, actuel: act ? { id: act.id, date: act.date, creneau: act.creneau, creneauLabel: act.creneauLabel, source: act.source } : null, creneaux: CRENEAUX_RDV };
+      if (m && ["recupere", "arrive", "livre"].includes(m.statut)) return { ...base, deja: m.statut === "livre" ? "livre" : "en_cours", jours: [] };
+      const jours: string[] = [];
+      for (let i = 1; jours.length < 7 && i < 21; i++) { const d = jourDe(now + i * J); if (new Date(`${d}T12:00:00Z`).getUTCDay() !== 0) jours.push(d); }
+      return { ...base, deja: null, jours: jours.map((d) => ({ date: d, creneaux: Object.keys(CRENEAUX_RDV).map((c) => ({ id: c, label: CRENEAUX_RDV[c], libre: s.rdvs.filter((r) => r.expId !== e.id && r.date === d && r.creneau === c).length < 8 })) })) };
+    }
+    case "choisirRdv": {
+      const e = s.exps.find((x) => x.id === String(p.token || "").replace(/^DEMO-/, ""));
+      if (!e) throw new Error("Lien invalide");
+      if (!CRENEAUX_RDV[p.creneau]) throw new Error("Créneau inconnu");
+      s.rdvs = s.rdvs.filter((r) => r.expId !== e.id);
+      s.rdvs.push({ id: prochainId("RDV"), expId: e.id, date: p.date, creneau: p.creneau, creneauLabel: CRENEAUX_RDV[p.creneau], source: "client" });
+      e.dateLivraisonPrevue = p.date;
+      s.alertes.unshift({ at: iso(now), type: "RDV", chauffeur: e.chauffeur ?? "", expId: e.id, titre: `Rendez-vous de livraison — ${e.nomClient}`, texte: `${e.nomClient} a choisi le ${String(p.date).split("-").reverse().join("/")}, ${CRENEAUX_RDV[p.creneau]}.` });
+      sauver();
+      return { ok: true, date: p.date, creneau: p.creneau, creneauLabel: CRENEAUX_RDV[p.creneau] };
+    }
+    case "reclamationClient": {
+      const e = s.exps.find((x) => x.id === String(p.token || "").replace(/^DEMO-/, ""));
+      if (!e || e.mission?.statut !== "livre") throw new Error("Vous pourrez signaler un problème une fois la livraison effectuée");
+      if (!TYPES_RECLAMATION[p.type]) throw new Error("Choisissez le type de problème");
+      if (String(p.description || "").trim().length < 5) throw new Error("Décrivez le problème en quelques mots");
+      if (s.reclamations.filter((r) => r.expId === e.id).length >= 3) throw new Error("Vous avez déjà signalé plusieurs problèmes : notre équipe vous contactera.");
+      s.reclamations.unshift({ id: prochainId("REC"), at: iso(now), expId: e.id, client: e.nomClient, type: p.type, typeLabel: TYPES_RECLAMATION[p.type], description: String(p.description).trim(),
+        telephone: p.telephone ?? "", fichier: "", statut: "nouvelle", ncId: "", suite: "", chauffeur: e.chauffeur ?? "" });
+      s.alertes.unshift({ at: iso(now), type: "RECLAMATION", chauffeur: e.chauffeur ?? "", expId: e.id, titre: `Réclamation client — ${e.nomClient}`, texte: `${TYPES_RECLAMATION[p.type]} : « ${p.description} »` });
+      sauver();
+      return { ok: true };
+    }
+
+    // ── Relation client (côté responsable) ─────────────────────────────────
+    case "getParamsNotifications": return paramsNotif();
+    case "setParamsNotifications": {
+      if (u?.role !== "admin") throw new Error("Réservé à l'administrateur");
+      if (p.canal) s.notif.canal = p.canal;
+      if (p.auto !== undefined) s.notif.auto = p.auto === true || p.auto === "true";
+      if (p.modeles) s.notif.modeles = { ...MODELES_MESSAGES, ...p.modeles };
+      sauver();
+      return paramsNotif();
+    }
+    case "getNotificationsClient": return { ok: true, messages: s.messages.slice().sort((a, b) => String(b.at).localeCompare(String(a.at))) };
+    case "envoyerNotificationTest": throw new Error("Démonstration : aucun message réel n'est envoyé");
+    case "envoyerNotificationClient":
+    case "creerLienRdv": {
+      const e = expParId(p.expId);
+      const type = action === "creerLienRdv" ? "rdv" : p.type;
+      const cli = clientDe(e);
+      const tel = cli ? telephoneClient(CLIENTS.indexOf(cli)) : "";
+      const lien = type === "rdv" ? `${window.location.href.split("#")[0]}#/rdv/DEMO-${e.id}` : `${window.location.href.split("#")[0]}#/suivi/DEMO-${e.id}`;
+      const message = (s.notif.modeles[type as keyof typeof s.notif.modeles] ?? "").replace("{client}", e.nomClient).replace("{commande}", e.numCmdNav).replace("{chauffeur}", (e.chauffeur ?? "").split(" ")[0]).replace("{lien}", lien);
+      const e164 = "+221" + tel.replace(/\D/g, "").slice(-9);
+      const wa = `https://wa.me/${e164.slice(1)}?text=${encodeURIComponent(message)}`;
+      if (action === "creerLienRdv" && !(p.envoyer === true || p.envoyer === "true")) return { ok: true, lien, message, telephone: e164, lienWhatsApp: wa };
+      const pret = s.notif.canal !== "aucun";
+      const statut = pret ? "envoye" : "non_configure";
+      s.messages.unshift({ id: prochainId("MSG"), at: iso(now), expId: e.id, client: e.nomClient, telephone: e164, canal: s.notif.canal, type, typeLabel: type === "rdv" ? "Proposition de rendez-vous" : type === "livre" ? "Livraison effectuée" : "Livraison en route", message, statut, erreur: "", par: u?.nom ?? "" });
+      sauver();
+      return { ok: true, statut, message, telephone: e164, lien, lienWhatsApp: wa };
+    }
+    case "getRendezVous": {
+      const noms: Record<string, string> = {}; s.chauffeurs.forEach((c) => { noms[c.id] = c.nom; });
+      const ouvertes = internes().filter((e) => !e.mission || e.mission.statut === "a_recuperer");
+      const vue = (e: ExpD) => { const r = s.rdvs.find((x) => x.expId === e.id); const cli = clientDe(e);
+        return { expId: e.id, client: e.nomClient, numCmd: e.numCmdNav, telephone: cli ? telephoneClient(CLIENTS.indexOf(cli)) : "", datePrevue: e.dateLivraisonPrevue ?? null, chauffeur: noms[e.chauffeurFlotteId ?? ""] ?? "",
+          rdv: r ? { id: r.id, date: r.date, creneau: r.creneau, creneauLabel: r.creneauLabel, source: r.source } : null }; };
+      return { ok: true, aPlanifier: ouvertes.filter((e) => !s.rdvs.some((r) => r.expId === e.id)).slice(0, 40).map(vue),
+        pris: ouvertes.filter((e) => s.rdvs.some((r) => r.expId === e.id)).map(vue).sort((a, b) => (a.rdv!.date + a.rdv!.creneau).localeCompare(b.rdv!.date + b.rdv!.creneau)), creneaux: CRENEAUX_RDV, capacite: 8 };
+    }
+    case "annulerRdv": { s.rdvs = s.rdvs.filter((r) => r.id !== p.id); sauver(); return { ok: true }; }
+    case "getReclamations": return { ok: true, reclamations: s.reclamations, ouvertes: s.reclamations.filter((r) => r.statut !== "resolue").length, types: TYPES_RECLAMATION };
+    case "majReclamation": {
+      const r = s.reclamations.find((x) => x.id === p.id);
+      if (!r) throw new Error("Réclamation introuvable");
+      if (p.statut) r.statut = p.statut;
+      if (p.note) r.suite = (r.suite ? r.suite + "\n" : "") + `Aujourd'hui — ${u?.nom ?? ""} : ${p.note}`;
       sauver();
       return { ok: true };
     }

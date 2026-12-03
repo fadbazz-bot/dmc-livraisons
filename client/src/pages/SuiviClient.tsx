@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRoute } from "wouter";
-import { CheckCircle2, Clock, Loader2, MapPinned, PackageCheck, Star, Truck, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, Clock, Loader2, MapPinned, PackageCheck, Star, Truck, XCircle } from "lucide-react";
 import { api } from "@/api/appsScript";
 import { MapView, type MapMarker } from "@/components/flotte/MapView";
 import { cn } from "@/lib/cn";
+import { compressImage } from "@/lib/imageCompress";
 import type { StatutMission, SuiviClientReponse } from "@/types/chauffeur";
 
 /**
@@ -32,8 +33,8 @@ function rangEtape(statut: StatutMission | undefined): number {
   }
 }
 
-function Enveloppe({ children }: { children: React.ReactNode }) {
-  const demo = window.location.hash.includes("/suivi/DEMO-");
+export function Enveloppe({ children, sousTitre = "Suivi de votre livraison" }: { children: React.ReactNode; sousTitre?: string }) {
+  const demo = window.location.hash.includes("/DEMO-");
   return (
     <div className="min-h-screen bg-slate-100">
       {demo && <div className="bg-amber-100 px-4 py-1.5 text-center text-xs font-semibold text-amber-950">Page de démonstration — données fictives</div>}
@@ -41,7 +42,7 @@ function Enveloppe({ children }: { children: React.ReactNode }) {
         <div className="mx-auto flex max-w-xl items-center justify-between">
           <div>
             <div className="text-xl font-bold tracking-tight">DMC Sénégal</div>
-            <div className="text-sm text-white/70">Suivi de votre livraison</div>
+            <div className="text-sm text-white/70">{sousTitre}</div>
           </div>
           <Truck className="h-8 w-8 text-white/60" aria-hidden />
         </div>
@@ -205,6 +206,7 @@ function Suivi({ s, token, maintenant }: { s: SuiviClientReponse; token: string;
       )}
 
       {livre && <Avis token={token} dejaNote={s.avis?.note ?? null} />}
+      {livre && s.reclamation?.possible && <Reclamation token={token} info={s.reclamation} />}
     </Enveloppe>
   );
 }
@@ -257,6 +259,57 @@ function Avis({ token, dejaNote }: { token: string; dejaNote: number | null }) {
           {envoyer.error && <p className="mt-2 text-sm text-red-700">{envoyer.error instanceof Error ? envoyer.error.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur"}</p>}
         </>
       )}
+    </section>
+  );
+}
+
+function Reclamation({ token, info }: { token: string; info: NonNullable<SuiviClientReponse["reclamation"]> }) {
+  const qc = useQueryClient();
+  const [ouvert, setOuvert] = useState(false);
+  const [type, setType] = useState("");
+  const [description, setDescription] = useState("");
+  const [telephone, setTelephone] = useState("");
+  const [photo, setPhoto] = useState<string | null>(null);
+  const envoyer = useMutation({
+    mutationFn: () => api.suiviClient.reclamation({ token, type, description: description.trim(), telephone: telephone.trim() || undefined, photo: photo ?? undefined }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["suivi-client", token] }),
+  });
+  if (envoyer.isSuccess) {
+    return (
+      <section className="rounded-2xl bg-white p-5 text-center shadow-sm">
+        <CheckCircle2 className="mx-auto h-8 w-8 text-green-600" />
+        <p className="mt-2 font-semibold text-slate-900">Votre signalement a bien été transmis.</p>
+        <p className="mt-1 text-sm text-slate-600">Notre équipe vous recontactera rapidement.</p>
+      </section>
+    );
+  }
+  if (info.nb >= info.max) return <p className="rounded-2xl bg-white p-4 text-center text-sm text-slate-600 shadow-sm">Vos signalements ont été transmis : notre équipe vous contactera.</p>;
+  if (!ouvert) {
+    return (
+      <button type="button" onClick={() => setOuvert(true)} className="w-full rounded-2xl border border-slate-300 bg-white py-3 text-sm font-semibold text-slate-700 shadow-sm">
+        Un problème avec cette livraison ? Le signaler
+      </button>
+    );
+  }
+  return (
+    <section className="rounded-2xl bg-white p-5 shadow-sm">
+      <h2 className="text-base font-semibold text-slate-900">Signaler un problème</h2>
+      <div className="mt-3 grid gap-2">
+        {Object.entries(info.types).map(([id, l]) => (
+          <button key={id} type="button" aria-pressed={type === id} onClick={() => setType(id)}
+            className={cn("rounded-xl border-2 px-3 py-2.5 text-left text-sm", type === id ? "border-[#1a3a5c] bg-slate-50 font-semibold" : "border-slate-200")}>{l}</button>
+        ))}
+      </div>
+      <textarea className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-sm" rows={3} maxLength={600} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Décrivez le problème…" />
+      <input className="mt-2 w-full rounded-xl border border-slate-200 p-3 text-sm" inputMode="tel" value={telephone} onChange={(e) => setTelephone(e.target.value)} placeholder="Votre numéro pour vous rappeler (facultatif)" />
+      <label className="mt-2 flex cursor-pointer items-center gap-2 rounded-xl border border-dashed border-slate-300 p-3 text-sm text-slate-600">
+        <Camera className="h-5 w-5" /> {photo ? "Photo ajoutée ✓" : "Ajouter une photo (facultatif)"}
+        <input type="file" accept="image/*" className="hidden" onChange={async (e) => { const f = e.target.files?.[0]; if (f) setPhoto(await compressImage(f)); }} />
+      </label>
+      <button type="button" className="mt-3 w-full rounded-xl bg-[#1a3a5c] py-3 font-semibold text-white disabled:opacity-60" disabled={!type || description.trim().length < 5 || envoyer.isPending} onClick={() => envoyer.mutate()}>
+        {envoyer.isPending ? "Envoi…" : "Envoyer mon signalement"}
+      </button>
+      {envoyer.error && <p className="mt-2 text-sm text-red-700">{envoyer.error instanceof Error ? envoyer.error.message.replace(/^\[[^\]]+\]\s*/, "") : "Erreur"}</p>}
     </section>
   );
 }

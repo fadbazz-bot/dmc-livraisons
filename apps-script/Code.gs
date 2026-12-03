@@ -372,6 +372,19 @@ function handleRequest(e) {
       "envoyerRapportQuotidien":() => envoyerRapportQuotidien(params),
       "getParamsRapport":       () => getParamsRapport(params),
       "setParamsRapport":       () => setParamsRapport(params),
+      "getParamsNotifications": () => getParamsNotifications(params),
+      "setParamsNotifications": () => setParamsNotifications(params),
+      "getNotificationsClient": () => getNotificationsClient(params),
+      "envoyerNotificationClient": () => envoyerNotificationClient(params),
+      "envoyerNotificationTest": () => envoyerNotificationTest(params),
+      "getRdvClient":           () => getRdvClient(params),
+      "choisirRdv":             () => choisirRdv(params),
+      "getRendezVous":          () => getRendezVous(params),
+      "creerLienRdv":           () => creerLienRdv(params),
+      "annulerRdv":             () => annulerRdv(params),
+      "reclamationClient":      () => reclamationClient(params),
+      "getReclamations":        () => getReclamations(params),
+      "majReclamation":         () => majReclamation(params),
       "getDocumentsFlotte":     () => getDocumentsFlotte(params),
       "majDocumentFlotte":      () => majDocumentFlotte(params),
       "supprimerDocumentFlotte":() => supprimerDocumentFlotte(params),
@@ -1713,6 +1726,7 @@ const NC_TYPES = {
   VALIDATION_RAPIDE: { label: "Arrivée validée trop vite",            actif: true },
   CONSTAT:           { label: "Constat terrain",                      actif: true },
   ERREUR_VALIDATION: { label: "Erreur de validation corrigée",        actif: true },
+  RECLAMATION:       { label: "Réclamation du client",                actif: true },
 };
 
 const COL_NC = {
@@ -6413,8 +6427,10 @@ function chauffeurJalon(params) {
       if (act === "echec") updateSuiviLivraison({ expId: expId, etat: "non_livre", raisonNonLivre: String(params.motif).trim() });
     } catch (err) { console.error("suivi flotte : " + err.message); }
     if (act === "recupere") { try { lienSuiviCreer_(expId, ch.ID); } catch (err) { console.error("lien suivi : " + err.message); } }
+    if (act === "recupere") { try { notifClient_("en_route", expId, { auto: true, chauffeurNom: String(ch.NOM).trim().split(/\s+/)[0] }); } catch (err) { console.error("message client : " + err.message); } }
     if (horsZone) alerteFlotte_("hz_" + expId, "HORS_ZONE", "Livraison hors zone — " + (cmd0(e, cmds).NOM_CLIENT || ""), ch.NOM + " a validé " + (act === "arrive" ? "son arrivée" : "la livraison") + " à " + dist + " m de l'adresse du client. Motif : " + String(params.horsZoneMotif || ""), { chauffeurId: ch.ID, expId: expId, ttl: 21600 });
     if (act === "livre" || act === "echec") { try { lienSuiviFermer_(expId); } catch (err) { console.error("lien suivi : " + err.message); } }
+    if (act === "livre") { try { notifClient_("livre", expId, { auto: true }); } catch (err) { console.error("message client : " + err.message); } }
     if (act === "livre" || act === "echec") { try { chauffeurAnalyser_(expId); } catch (err) { console.error("analyse trajet : " + err.message); } }
     if (act === "livre") { try { bonLivraisonPdf_(expId, true); } catch (err) { console.error("bon PDF : " + err.message); addEvenement(expId, "BL_PDF_ERREUR", u.EMAIL, ch.NOM, now(), String(err.message).substring(0, 200)); } }
     resultats.push({ expId: expId, dist: dist, horsZone: horsZone, pointAConfirmer: pointAConfirmer });
@@ -6627,7 +6643,7 @@ CONFIG.BATTERIE_ALERTE       = 15;     // % de batterie de l'appareil du chauffe
 CONFIG.ENTRETIEN_ALERTE_KM   = 500;    // prévenir N km avant l'entretien
 CONFIG.SUIVI_URL_BASE        = "https://fadbazz-bot.github.io/dmc-livraisons/#/suivi/";
 CONFIG.SUIVI_VALIDITE_H      = 14;     // validité du lien à partir de « récupéré »
-CONFIG.SUIVI_APRES_LIVRAISON_H = 4;    // le lien reste ouvert N heures après la livraison (avis du client)
+CONFIG.SUIVI_APRES_LIVRAISON_H = 72;   // le lien reste ouvert N heures après la livraison (avis et réclamation du client)
 CONFIG.SAUVEGARDES_GARDER    = 14;     // nombre de sauvegardes quotidiennes conservées
 CONFIG.FRONTEND_URL          = "https://fadbazz-bot.github.io/dmc-livraisons/";
 
@@ -6672,7 +6688,7 @@ function destinatairesFlotte_() {
 
 const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
   VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
-  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰" };
+  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣" };
 
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {
@@ -7144,7 +7160,8 @@ function getSuiviClient(params) {
     etapes: { recupere: iso_(m.T_RECUPERE), arrive: iso_(m.T_ARRIVE), livre: iso_(m.T_LIVRE), echec: iso_(m.T_ECHEC) },
     chauffeur: { prenom: prenom, plaque: ch.PLAQUE || "" }, position: position, destination: dest, eta: eta,
     echecMotif: m.STATUT === "echec" ? "La livraison n'a pas pu être effectuée. Notre équipe va vous recontacter." : "",
-    avis: l.NOTE ? { note: Number(l.NOTE) } : null, expireLe: iso_(l.EXPIRE_LE) };
+    avis: l.NOTE ? { note: Number(l.NOTE) } : null, expireLe: iso_(l.EXPIRE_LE),
+    reclamation: { possible: m.STATUT === "livre", nb: rows_(recSheet_(), COL_REC).filter(function(x) { return x.TOKEN === token; }).length, max: CONFIG.RECLAMATION_MAX, types: RECLAMATION_TYPES } };
 }
 
 /** PUBLIC : avis du client après la livraison. */
@@ -7271,7 +7288,7 @@ function etatModuleChauffeur_() {
 function initialiserModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
-  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_();
+  chauffeurPreparerFeuilles_(); misSheet_(); journeeSheet_(); ctrlSheet_(); pleinSheet_(); vehSheet_(); lienSheet_(); alerteSheet_(); chargementSheet_(); accidentSheet_(); docSheet_(); notifSheet_(); rdvSheet_(); recSheet_();
   gpsCle_(); gpsClasseur_(); chauffeursCodes_();
   let maps = { ok: false, message: "" };
   try {
@@ -7896,6 +7913,329 @@ function getExportMensuel(params) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// MODULE CLIENT — messages automatiques (SMS / WhatsApp), rendez-vous de livraison, réclamations
+// ═══════════════════════════════════════════════════════════════════════════════
+
+CONFIG.RDV_URL_BASE          = CONFIG.FRONTEND_URL + "#/rdv/";
+CONFIG.RDV_VALIDITE_H        = 168;    // validité du lien de rendez-vous (7 jours)
+CONFIG.RDV_JOURS             = 7;      // nombre de jours proposés (dimanches exclus), à partir de demain
+CONFIG.RDV_CAPACITE_CRENEAU  = 8;      // livraisons maximum par créneau (matin / après-midi)
+CONFIG.RECLAMATION_MAX       = 3;      // réclamations maximum par lien client
+
+const RDV_CRENEAUX = { matin: "Matin (8 h – 12 h)", apres_midi: "Après-midi (14 h – 17 h)" };
+const RECLAMATION_TYPES = { manquant: "Marchandise manquante", abime: "Marchandise abîmée", retard: "Retard ou problème de rendez-vous", chauffeur: "Comportement du chauffeur", autre: "Autre problème" };
+const NOTIF_MODELES = {
+  en_route: "Bonjour {client}, votre livraison DMC (commande {commande}) est en route avec {chauffeur}. Suivez-la en direct : {lien}",
+  livre: "Bonjour {client}, votre commande DMC {commande} a été livrée. Merci de votre confiance ! Donnez-nous votre avis ou signalez un problème : {lien}",
+  rdv: "Bonjour {client}, DMC vous propose de choisir votre créneau de livraison (commande {commande}) : {lien}",
+  rdv_confirme: "Bonjour {client}, votre livraison DMC (commande {commande}) est confirmée le {date}, {creneau}. Nous vous préviendrons quand le chauffeur partira.",
+};
+const NOTIF_LIBELLES = { en_route: "Livraison en route", livre: "Livraison effectuée", rdv: "Proposition de rendez-vous", rdv_confirme: "Rendez-vous confirmé", test: "Message de test" };
+
+const COL_NOTIF = { ID:1, TS:2, EXP_ID:3, CLIENT:4, TEL:5, CANAL:6, TYPE:7, MESSAGE:8, STATUT:9, ERREUR:10, PAR:11 };
+const NOTIF_HEADERS = ["ID","Ts","ExpId","Client","Tel","Canal","Type","Message","Statut","Erreur","Par"];
+const COL_RDV = { ID:1, EXP_ID:2, DATE:3, CRENEAU:4, TS:5, SOURCE:6, TOKEN:7, STATUT:8, CLIENT:9, NOTE:10 };
+const RDV_HEADERS = ["ID","ExpId","Date","Creneau","Ts","Source","Token","Statut","Client","Note"];
+const COL_REC = { ID:1, TS:2, EXP_ID:3, CLIENT:4, TYPE:5, DESCRIPTION:6, TEL:7, FICHIER:8, STATUT:9, NC_ID:10, SUITE:11, CHAUFFEUR:12, TOKEN:13 };
+const REC_HEADERS = ["ID","Ts","ExpId","Client","Type","Description","Tel","Fichier","Statut","NcId","Suite","Chauffeur","Token"];
+function notifSheet_() { return chauffeurFeuille_("NOTIFICATIONS_CLIENT", NOTIF_HEADERS, [5]); }
+function rdvSheet_()   { return chauffeurFeuille_("RDV_LIVRAISON", RDV_HEADERS, [3]); }
+function recSheet_()   { return chauffeurFeuille_("RECLAMATIONS", REC_HEADERS, [7]); }
+
+// ── Paramètres de l'envoi des messages ─────────────────────────────────────────
+
+function notifProps_() { return PropertiesService.getScriptProperties(); }
+function notifConfig_() {
+  const p = notifProps_();
+  let modeles = {}; try { modeles = JSON.parse(p.getProperty("NOTIF_MODELES") || "{}"); } catch (e) {}
+  return { canal: String(p.getProperty("NOTIF_CANAL") || "aucun"), auto: p.getProperty("NOTIF_AUTO") === "1", sid: p.getProperty("NOTIF_TWILIO_SID") || "", token: p.getProperty("NOTIF_TWILIO_TOKEN") || "",
+    expediteur: p.getProperty("NOTIF_EXPEDITEUR") || "", webhook: p.getProperty("NOTIF_WEBHOOK_URL") || "", modeles: modeles };
+}
+function notifModele_(type, cfg) { return (cfg.modeles && String(cfg.modeles[type] || "").trim()) || NOTIF_MODELES[type] || ""; }
+function notifPret_(cfg) {
+  if (cfg.canal === "twilio_sms" || cfg.canal === "twilio_whatsapp") return !!(cfg.sid && cfg.token && cfg.expediteur);
+  if (cfg.canal === "webhook") return !!cfg.webhook;
+  return false;
+}
+
+function getParamsNotifications(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const c = notifConfig_();
+  const modeles = {}; Object.keys(NOTIF_MODELES).forEach(function(k) { modeles[k] = notifModele_(k, c); });
+  return { ok: true, canal: c.canal, auto: c.auto, pret: notifPret_(c), twilioConfigure: !!(c.sid && c.token), expediteur: c.expediteur, webhookConfigure: !!c.webhook,
+    modeles: modeles, modelesDefaut: NOTIF_MODELES, libelles: NOTIF_LIBELLES, variables: ["{client}", "{commande}", "{chauffeur}", "{lien}", "{date}", "{creneau}"], peutModifier: u.ROLE === "admin" };
+}
+function setParamsNotifications(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur (les identifiants du service d'envoi sont confidentiels)");
+  const p = notifProps_();
+  if (params.canal !== undefined) {
+    if (["aucun", "twilio_sms", "twilio_whatsapp", "webhook"].indexOf(params.canal) === -1) throw new Error("Canal inconnu");
+    p.setProperty("NOTIF_CANAL", params.canal);
+  }
+  if (params.auto !== undefined) p.setProperty("NOTIF_AUTO", params.auto === true || params.auto === "true" ? "1" : "0");
+  if (params.twilioSid) p.setProperty("NOTIF_TWILIO_SID", String(params.twilioSid).trim());
+  if (params.twilioToken) p.setProperty("NOTIF_TWILIO_TOKEN", String(params.twilioToken).trim());
+  if (params.expediteur !== undefined) p.setProperty("NOTIF_EXPEDITEUR", String(params.expediteur).trim());
+  if (params.webhookUrl) {
+    if (!/^https:\/\/[^\s]+$/.test(String(params.webhookUrl).trim())) throw new Error("L'adresse du webhook doit commencer par https://");
+    p.setProperty("NOTIF_WEBHOOK_URL", String(params.webhookUrl).trim());
+  }
+  if (params.modeles && typeof params.modeles === "object") {
+    const m = {}; Object.keys(NOTIF_MODELES).forEach(function(k) { const t = String(params.modeles[k] || "").trim(); if (t && t !== NOTIF_MODELES[k]) m[k] = t.substring(0, 480); });
+    p.setProperty("NOTIF_MODELES", JSON.stringify(m));
+  }
+  return getParamsNotifications(params);
+}
+
+// ── Envoi ──────────────────────────────────────────────────────────────────────
+
+/** « 77 555 02 27 » → « +221775550227 » ; renvoie "" si le numéro est inutilisable. */
+function telE164_(t) {
+  let s = String(t || "").split(/[\/,;]| ou /)[0].replace(/[^\d+]/g, "");
+  if (!s) return "";
+  if (s.charAt(0) === "+") return s.length >= 11 && s.length <= 16 ? s : "";
+  if (s.indexOf("00") === 0) s = s.substring(2);
+  else if (s.indexOf("221") === 0 && s.length === 12) s = s;
+  else if (s.length === 9) s = "221" + s;
+  return s.length >= 10 && s.length <= 15 ? "+" + s : "";
+}
+function notifRemplir_(modele, v) { return String(modele).replace(/\{(\w+)\}/g, function(m, k) { return v[k] !== undefined ? v[k] : m; }); }
+
+function notifEnvoyer_(cfg, tel, message, meta) {
+  try {
+    let r;
+    if (cfg.canal === "twilio_sms" || cfg.canal === "twilio_whatsapp") {
+      const wa = cfg.canal === "twilio_whatsapp", from = String(cfg.expediteur).replace(/^whatsapp:/, "");
+      r = UrlFetchApp.fetch("https://api.twilio.com/2010-04-01/Accounts/" + encodeURIComponent(cfg.sid) + "/Messages.json", {
+        method: "post", muteHttpExceptions: true, headers: { Authorization: "Basic " + Utilities.base64Encode(cfg.sid + ":" + cfg.token) },
+        payload: { To: (wa ? "whatsapp:" : "") + tel, From: (wa ? "whatsapp:" : "") + from, Body: message } });
+    } else if (cfg.canal === "webhook") {
+      r = UrlFetchApp.fetch(cfg.webhook, { method: "post", contentType: "application/json", muteHttpExceptions: true,
+        payload: JSON.stringify({ to: tel, message: message, type: meta.type, expId: meta.expId || "", client: meta.client || "" }) });
+    } else return { ok: false, erreur: "Aucun canal d'envoi configuré" };
+    const code = r.getResponseCode();
+    return code >= 200 && code < 300 ? { ok: true } : { ok: false, erreur: "Réponse " + code + " : " + String(r.getContentText()).substring(0, 160) };
+  } catch (e) { return { ok: false, erreur: String(e.message).substring(0, 200) }; }
+}
+
+/** Prépare (et envoie si le canal est configuré) un message au client d'une livraison. */
+function notifClient_(type, expId, opts) {
+  opts = opts || {};
+  const cfg = notifConfig_();
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === expId; });
+  if (!e) throw new Error("Livraison introuvable");
+  const cm = getCmdsCache()[e.CMD_ID] || {};
+  const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
+  const tel = telE164_(opts.telephone || (client ? client.TELEPHONE : ""));
+  if (opts.auto && (!cfg.auto || !notifPret_(cfg))) return { statut: "ignore" };
+  if (opts.auto) {
+    const recent = Date.now() - 12 * 3600000;
+    if (rows_(notifSheet_(), COL_NOTIF).some(function(n) { return n.EXP_ID === expId && n.TYPE === type && n.STATUT === "envoye" && new Date(n.TS).getTime() > recent; })) return { statut: "ignore" };
+  }
+  let lien = "", chauffeur = opts.chauffeurNom || "";
+  if (type === "rdv") lien = rdvLienCreer_(expId);
+  else if (type === "en_route" || type === "livre") { const l = rows_(lienSheet_(), COL_LIEN).filter(function(x) { return x.EXP_ID === expId; }).pop(); lien = l ? CONFIG.SUIVI_URL_BASE + l.TOKEN : ""; }
+  if (!chauffeur) { const ch = chauffeursCodes_().find(function(c) { return c.ID === e.CHAUFFEUR_FLOTTE_ID; }); chauffeur = ch ? String(ch.NOM).trim().split(/\s+/)[0] : "votre chauffeur"; }
+  const rdv = rows_(rdvSheet_(), COL_RDV).filter(function(r) { return r.EXP_ID === expId && r.STATUT === "confirme"; }).pop();
+  const message = notifRemplir_(notifModele_(type, cfg), { client: cm.NOM_CLIENT || "", commande: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", chauffeur: chauffeur, lien: lien,
+    date: rdv ? toIsoDate_(rdv.DATE).split("-").reverse().join("/") : "", creneau: rdv ? (RDV_CRENEAUX[rdv.CRENEAU] || "").toLowerCase() : "" });
+  if (opts.simulation) return { statut: "simulation", message: message, telephone: tel, lien: lien, lienWhatsApp: tel ? "https://wa.me/" + tel.substring(1) + "?text=" + encodeURIComponent(message) : "" };
+  let statut, erreur = "";
+  if (!tel) statut = "sans_numero";
+  else if (!notifPret_(cfg)) statut = "non_configure";
+  else { const r = notifEnvoyer_(cfg, tel, message, { type: type, expId: expId, client: cm.NOM_CLIENT }); statut = r.ok ? "envoye" : "echec"; erreur = r.erreur || ""; }
+  notifSheet_().appendRow([genId(), now(), expId, cm.NOM_CLIENT || "", tel, cfg.canal, type, message, statut, erreur, opts.par || "automatique"]);
+  return { statut: statut, message: message, telephone: tel, erreur: erreur, lien: lien, lienWhatsApp: tel ? "https://wa.me/" + tel.substring(1) + "?text=" + encodeURIComponent(message) : "" };
+}
+
+function getNotificationsClient(params) {
+  flotteAutorise_(params.acteurEmail);
+  const l = rows_(notifSheet_(), COL_NOTIF).slice(-150).reverse().map(function(n) { return { id: n.ID, at: iso_(n.TS), expId: n.EXP_ID, client: n.CLIENT, telephone: n.TEL, canal: n.CANAL, type: n.TYPE, typeLabel: NOTIF_LIBELLES[n.TYPE] || n.TYPE,
+    message: n.MESSAGE, statut: n.STATUT, erreur: n.ERREUR || "", par: n.PAR || "" }; });
+  return { ok: true, messages: l };
+}
+function envoyerNotificationClient(params) {
+  const u = ncUser_(params.acteurEmail);
+  flotteAutorise_(params.acteurEmail);
+  const type = String(params.type || "");
+  if (["en_route", "livre", "rdv", "rdv_confirme"].indexOf(type) === -1) throw new Error("Type de message inconnu");
+  return Object.assign({ ok: true }, notifClient_(type, String(params.expId || ""), { par: u.NOM || u.EMAIL }));
+}
+function envoyerNotificationTest(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  const cfg = notifConfig_(), tel = telE164_(params.telephone);
+  if (!tel) throw new Error("Numéro invalide (ex. 77 555 02 27 ou +221 77 555 02 27)");
+  if (!notifPret_(cfg)) throw new Error("Aucun service d'envoi n'est encore configuré");
+  const r = notifEnvoyer_(cfg, tel, "Message de test DMC Livraisons : la configuration fonctionne.", { type: "test" });
+  notifSheet_().appendRow([genId(), now(), "", "(test)", tel, cfg.canal, "test", "Message de test DMC Livraisons", r.ok ? "envoye" : "echec", r.erreur || "", u.NOM || u.EMAIL]);
+  if (!r.ok) throw new Error("Échec de l'envoi : " + r.erreur);
+  return { ok: true };
+}
+
+// ── Rendez-vous de livraison choisi par le client ──────────────────────────────
+
+function lienParToken_(token) {
+  if (!/^[a-f0-9]{20,40}$/.test(String(token || ""))) return { motif: "invalide" };
+  const sh = lienSheet_(), l = rows_(sh, COL_LIEN).find(function(x) { return x.TOKEN === token; });
+  if (!l) return { motif: "invalide" };
+  if (l.REVOQUE === true || String(l.REVOQUE).toUpperCase() === "TRUE") return { motif: "revoque" };
+  if (Date.now() > new Date(l.EXPIRE_LE).getTime()) return { motif: "expire" };
+  return { l: l, sh: sh };
+}
+function rdvLienCreer_(expId) {
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === expId; });
+  if (!e) throw new Error("Livraison introuvable");
+  const token = lienSuiviCreer_(expId, e.CHAUFFEUR_FLOTTE_ID || "");
+  const l = rows_(lienSheet_(), COL_LIEN).find(function(x) { return x.TOKEN === token; });
+  const fin = Date.now() + CONFIG.RDV_VALIDITE_H * 3600000;
+  if (l && new Date(l.EXPIRE_LE).getTime() < fin) lienSheet_().getRange(l._row, COL_LIEN.EXPIRE_LE).setValue(new Date(fin).toISOString());
+  return CONFIG.RDV_URL_BASE + token;
+}
+function rdvJours_() {
+  const out = []; let i = 1;
+  while (out.length < CONFIG.RDV_JOURS && i < 21) { const d = dakarJour_(Date.now() + i * 86400000); if (new Date(d + "T12:00:00Z").getUTCDay() !== 0) out.push(d); i++; }
+  return out;
+}
+function rdvOccupation_(exceptExpId) {
+  const occ = {};
+  rows_(rdvSheet_(), COL_RDV).forEach(function(r) { if (r.STATUT === "confirme" && r.EXP_ID !== exceptExpId) { const k = toIsoDate_(r.DATE) + "|" + r.CRENEAU; occ[k] = (occ[k] || 0) + 1; } });
+  return occ;
+}
+function rdvActuel_(expId) {
+  const r = rows_(rdvSheet_(), COL_RDV).filter(function(x) { return x.EXP_ID === expId && x.STATUT === "confirme"; }).pop();
+  return r ? { id: r.ID, date: toIsoDate_(r.DATE), creneau: r.CRENEAU, creneauLabel: RDV_CRENEAUX[r.CRENEAU] || r.CRENEAU, source: r.SOURCE } : null;
+}
+
+/** PUBLIC : créneaux de livraison proposés au client. */
+function getRdvClient(params) {
+  const r = lienParToken_(params.token);
+  if (!r.l) return { ok: false, motif: r.motif };
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === r.l.EXP_ID; });
+  if (!e || e.MODE_LIVRAISON !== "interne") return { ok: false, motif: "invalide" };
+  const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === r.l.EXP_ID; });
+  const cm = getCmdsCache()[e.CMD_ID] || {};
+  const base = { ok: true, client: cm.NOM_CLIENT || "", numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", actuel: rdvActuel_(r.l.EXP_ID), creneaux: RDV_CRENEAUX };
+  if (m && ["recupere", "arrive", "livre"].indexOf(m.STATUT) !== -1) return Object.assign(base, { deja: m.STATUT === "livre" ? "livre" : "en_cours", jours: [] });
+  const occ = rdvOccupation_(r.l.EXP_ID);
+  return Object.assign(base, { deja: null, jours: rdvJours_().map(function(d) {
+    return { date: d, creneaux: Object.keys(RDV_CRENEAUX).map(function(c) { return { id: c, label: RDV_CRENEAUX[c], libre: (occ[d + "|" + c] || 0) < CONFIG.RDV_CAPACITE_CRENEAU }; }) };
+  }) });
+}
+
+/** PUBLIC : le client confirme son créneau. */
+function choisirRdv(params) {
+  const r = lienParToken_(params.token);
+  if (!r.l) throw new Error(r.motif === "expire" ? "Ce lien a expiré. Contactez votre commercial DMC." : "Lien invalide");
+  const date = String(params.date || ""), creneau = String(params.creneau || "");
+  if (!RDV_CRENEAUX[creneau]) throw new Error("Créneau inconnu");
+  if (rdvJours_().indexOf(date) === -1) throw new Error("Cette date n'est pas proposée");
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP), e = exps.find(function(x) { return x.ID === r.l.EXP_ID; });
+    if (!e || e.MODE_LIVRAISON !== "interne") throw new Error("Livraison introuvable");
+    const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === r.l.EXP_ID; });
+    if (m && ["recupere", "arrive", "livre"].indexOf(m.STATUT) !== -1) throw new Error("Votre livraison est déjà en cours : le rendez-vous ne peut plus être modifié");
+    if ((rdvOccupation_(r.l.EXP_ID)[date + "|" + creneau] || 0) >= CONFIG.RDV_CAPACITE_CRENEAU) throw new Error("Ce créneau vient d'être complet. Choisissez-en un autre.");
+    const sh = rdvSheet_();
+    rows_(sh, COL_RDV).forEach(function(x) { if (x.EXP_ID === r.l.EXP_ID && x.STATUT === "confirme") sh.getRange(x._row, COL_RDV.STATUT).setValue("remplace"); });
+    const cm = getCmdsCache()[e.CMD_ID] || {};
+    sh.appendRow([genId(), r.l.EXP_ID, date, creneau, now(), "client", params.token, "confirme", cm.NOM_CLIENT || "", ""]);
+    sh.getRange(sh.getLastRow(), COL_RDV.DATE).setNumberFormat("@").setValue(date);
+    const c = getSheet("EXPEDITIONS").getRange(e._row, COL_EXP.DATE_LIVRAISON_PREVUE); c.setNumberFormat("@"); c.setValue(date);
+    try { addEvenement(r.l.EXP_ID, "RDV_CLIENT", "client", cm.NOM_CLIENT || "", now(), "Le client a choisi le " + date.split("-").reverse().join("/") + " — " + RDV_CRENEAUX[creneau]); } catch (x) {}
+    try { alerteFlotte_("rdv_" + r.l.EXP_ID + "_" + date + creneau, "RDV", "Rendez-vous de livraison — " + (cm.NOM_CLIENT || ""), (cm.NOM_CLIENT || "Le client") + " a choisi le " + date.split("-").reverse().join("/") + ", " + RDV_CRENEAUX[creneau] + " (commande " + (e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "") + ").", { expId: r.l.EXP_ID, page: "#/flotte/rendez-vous", ttl: 21600 }); } catch (x) {}
+  } finally { lock.releaseLock(); }
+  try { notifClient_("rdv_confirme", r.l.EXP_ID, { auto: true, par: "client" }); } catch (x) { console.error("notif rdv : " + x.message); }
+  return { ok: true, date: date, creneau: creneau, creneauLabel: RDV_CRENEAUX[creneau] };
+}
+
+function getRendezVous(params) {
+  flotteAutorise_(params.acteurEmail);
+  const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) { return e.MODE_LIVRAISON === "interne" && !e.ARCHIVED_AT; });
+  const miss = {}; rows_(misSheet_(), COL_MIS).forEach(function(m) { miss[m.EXP_ID] = m; });
+  const cmds = getCmdsCache(), clients = rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE);
+  const rdvs = rows_(rdvSheet_(), COL_RDV).filter(function(r) { return r.STATUT === "confirme"; });
+  const parExp = {}; rdvs.forEach(function(r) { parExp[r.EXP_ID] = r; });
+  const noms = {}; chauffeursCodes_().forEach(function(c) { noms[c.ID] = c.NOM; });
+  const vue = function(e) {
+    const cm = cmds[e.CMD_ID] || {}, cl = clientInterneParNom_(cm.NOM_CLIENT, clients), r = parExp[e.ID];
+    return { expId: e.ID, client: cm.NOM_CLIENT || "", numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", telephone: cl ? String(cl.TELEPHONE || "") : "", datePrevue: toIsoDate_(e.DATE_LIVRAISON_PREVUE) || null,
+      chauffeur: noms[e.CHAUFFEUR_FLOTTE_ID] || "", rdv: r ? { id: r.ID, date: toIsoDate_(r.DATE), creneau: r.CRENEAU, creneauLabel: RDV_CRENEAUX[r.CRENEAU] || r.CRENEAU, source: r.SOURCE } : null };
+  };
+  const ouvertes = exps.filter(function(e) { const m = miss[e.ID]; return !m || m.STATUT === "a_recuperer" || m.STATUT === "echec"; });
+  return { ok: true, aPlanifier: ouvertes.filter(function(e) { return !parExp[e.ID]; }).slice(0, 150).map(vue),
+    pris: ouvertes.filter(function(e) { return parExp[e.ID]; }).map(vue).sort(function(a, b) { return String(a.rdv.date + a.rdv.creneau).localeCompare(String(b.rdv.date + b.rdv.creneau)); }),
+    creneaux: RDV_CRENEAUX, capacite: CONFIG.RDV_CAPACITE_CRENEAU };
+}
+function creerLienRdv(params) {
+  const u = ncUser_(params.acteurEmail);
+  flotteAutorise_(params.acteurEmail);
+  const expId = String(params.expId || "");
+  if (params.envoyer === true || params.envoyer === "true") return Object.assign({ ok: true }, notifClient_("rdv", expId, { par: u.NOM || u.EMAIL }));
+  const url = rdvLienCreer_(expId);
+  const r = notifClient_("rdv", expId, { par: u.NOM || u.EMAIL, simulation: true });
+  return { ok: true, lien: url, message: r.message, telephone: r.telephone, lienWhatsApp: r.lienWhatsApp };
+}
+function annulerRdv(params) {
+  const u = ncUser_(params.acteurEmail);
+  flotteAutorise_(params.acteurEmail);
+  const sh = rdvSheet_(), r = rows_(sh, COL_RDV).find(function(x) { return x.ID === params.id; });
+  if (!r) throw new Error("Rendez-vous introuvable");
+  sh.getRange(r._row, COL_RDV.STATUT).setValue("annule");
+  sh.getRange(r._row, COL_RDV.NOTE).setValue("Annulé par " + (u.NOM || u.EMAIL));
+  return { ok: true };
+}
+
+// ── Réclamations du client (depuis le lien de suivi) ───────────────────────────
+
+/** PUBLIC : le client signale un problème sur sa livraison. */
+function reclamationClient(params) {
+  const r = lienParToken_(params.token);
+  if (!r.l) throw new Error(r.motif === "expire" ? "Ce lien a expiré. Contactez votre commercial DMC." : "Lien invalide");
+  const m = rows_(misSheet_(), COL_MIS).find(function(x) { return x.EXP_ID === r.l.EXP_ID; });
+  if (!m || m.STATUT !== "livre") throw new Error("Vous pourrez signaler un problème une fois la livraison effectuée");
+  const type = String(params.type || ""), desc = String(params.description || "").trim();
+  if (!RECLAMATION_TYPES[type]) throw new Error("Choisissez le type de problème");
+  if (desc.length < 5) throw new Error("Décrivez le problème en quelques mots");
+  const sh = recSheet_();
+  if (rows_(sh, COL_REC).filter(function(x) { return x.TOKEN === params.token; }).length >= CONFIG.RECLAMATION_MAX) throw new Error("Vous avez déjà signalé plusieurs problèmes : notre équipe vous contactera.");
+  const e = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(x) { return x.ID === r.l.EXP_ID; }) || {};
+  const cm = getCmdsCache()[e.CMD_ID] || {}, id = genId();
+  const tel = String(params.telephone || "").trim().substring(0, 30);
+  let fichier = "";
+  if (params.photo && String(params.photo).indexOf("data:image/") === 0) { try { fichier = photoFlotteSave_("RECLAMATIONS", "CLIENTS", "REC:" + id, "reclamation", params.photo, "rec_" + id, { EMAIL: "client", NOM: cm.NOM_CLIENT || "Client" }); } catch (x) { console.error("photo réclamation : " + x.message); } }
+  const ch = chauffeursCodes_().find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {};
+  const detail = "Réclamation du client — " + RECLAMATION_TYPES[type] + " : " + desc.substring(0, 400) + (tel ? " (joindre le client : " + tel + ")" : "");
+  let ncId = ""; try { ncId = ncOuvrir_("RECLAMATION", e.ID ? e : null, detail, { manuel: true, origine: "client", parEmail: "client" }) || ""; } catch (x) { console.error("NC réclamation : " + x.message); }
+  sh.appendRow([id, now(), r.l.EXP_ID, cm.NOM_CLIENT || "", type, desc.substring(0, 600), tel, fichier, "nouvelle", ncId, "", ch.NOM || "", params.token]);
+  sh.getRange(sh.getLastRow(), COL_REC.TEL).setNumberFormat("@").setValue(tel);
+  try { alerteFlotte_("rec_" + id, "RECLAMATION", "Réclamation client — " + (cm.NOM_CLIENT || ""), (cm.NOM_CLIENT || "Un client") + " signale : " + RECLAMATION_TYPES[type] + ". « " + desc.substring(0, 200) + " »" + (tel ? " — " + tel : "") + (ch.NOM ? " (chauffeur : " + ch.NOM + ")" : ""), { expId: r.l.EXP_ID, chauffeurId: m.CHAUFFEUR_ID, page: "#/flotte/reclamations", ttl: 21600 }); } catch (x) {}
+  return { ok: true };
+}
+function reclamationVue_(r, noms) {
+  return { id: r.ID, at: iso_(r.TS), expId: r.EXP_ID, client: r.CLIENT, type: r.TYPE, typeLabel: RECLAMATION_TYPES[r.TYPE] || r.TYPE, description: r.DESCRIPTION, telephone: String(r.TEL || ""),
+    fichier: r.FICHIER || "", statut: r.STATUT || "nouvelle", ncId: r.NC_ID || "", suite: r.SUITE || "", chauffeur: r.CHAUFFEUR || "" };
+}
+function getReclamations(params) {
+  flotteAutorise_(params.acteurEmail);
+  const l = rows_(recSheet_(), COL_REC).map(reclamationVue_).sort(function(a, b) { return String(b.at).localeCompare(String(a.at)); });
+  return { ok: true, reclamations: l.slice(0, 200), ouvertes: l.filter(function(x) { return x.statut !== "resolue"; }).length, types: RECLAMATION_TYPES };
+}
+function majReclamation(params) {
+  const u = ncUser_(params.acteurEmail);
+  flotteAutorise_(params.acteurEmail);
+  const sh = recSheet_(), r = rows_(sh, COL_REC).find(function(x) { return x.ID === params.id; });
+  if (!r) throw new Error("Réclamation introuvable");
+  if (["nouvelle", "en_cours", "resolue"].indexOf(params.statut) !== -1) sh.getRange(r._row, COL_REC.STATUT).setValue(params.statut);
+  const note = String(params.note || "").trim().substring(0, 400);
+  if (note) sh.getRange(r._row, COL_REC.SUITE).setValue((r.SUITE ? r.SUITE + "\n" : "") + Utilities.formatDate(new Date(), "Africa/Dakar", "dd/MM HH:mm") + " — " + (u.NOM || u.EMAIL) + " : " + note);
+  return { ok: true };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // SESSIONS SÉCURISÉES — jeton signé (HMAC) émis à la connexion, exigé sur chaque appel
 // ═══════════════════════════════════════════════════════════════════════════════
 // Le jeton contient l'email, le rôle et l'expiration ; il est signé avec un secret propre au script
@@ -7904,7 +8244,7 @@ function getExportMensuel(params) {
 
 const SESSION_HEURES_PIN = 14 * 24;   // postes à code PIN (garde, showroom, chauffeur) : appareils dédiés
 const SESSION_HEURES = 3 * 24;        // comptes Google
-const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "gps", "getSuiviClient", "avisClient"];
+const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "gps", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient"];
 const ACTIONS_ROLES = {
   getAllUtilisateurs: ["admin"], addUser: ["admin"], updateUser: ["admin"], deleteUser: ["admin"], hardDeleteUser: ["admin"],
   seedFlotteDemo: ["admin"], clearFlotteDemo: ["admin"], initSheets: ["admin"], testWebhook: ["admin"],

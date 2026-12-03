@@ -2,7 +2,7 @@ import type {
   ConformiteLivraison, EtatLivraison, Expedition, PrepareVeille, TypeMouvement, Utilisateur,
   ChauffeurFlotte, ClientLivraisonInterne, MotifRetard, MotifRetardFlotte, PhotoChargement,
 } from "@/types/domain";
-import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DocumentFlotte, EtatVehicule, NiveauCarburant, Proprete, StatutMission } from "@/types/chauffeur";
+import type { Accident, AlerteFlotte, Chargement, Checklist, ControleVehicule, DocumentFlotte, EtatVehicule, MessageClient, NiveauCarburant, ParamsNotifications, Proprete, RdvInfo, Reclamation, StatutMission } from "@/types/chauffeur";
 import type { NonConformite } from "@/api/appsScript";
 import { CLE_ETAT_DEMO } from "./mode";
 import {
@@ -62,9 +62,10 @@ export interface VehiculeParam { libelle: string; intervalleKm: number | null; d
 export interface GpsD { lat: number; lon: number; at: string; batterie: number; coupe: boolean }
 
 export interface AvisD { note: number; commentaire: string; at: string }
+export interface RdvD extends RdvInfo { expId: string }
 
 export interface Etat {
-  v: 3;
+  v: 4;
   genereLe: number;
   jour: string;
   seq: number;
@@ -88,6 +89,10 @@ export interface Etat {
   chargements: Chargement[];
   accidents: Accident[];
   documents: DocumentFlotte[];
+  rdvs: RdvD[];
+  reclamations: Reclamation[];
+  messages: MessageClient[];
+  notif: Pick<ParamsNotifications, "canal" | "auto" | "modeles">;
   /** Destinataires du rapport quotidien (vide = responsable des chauffeurs, coordinateur, administrateur) */
   rapportDest: string[];
 }
@@ -644,10 +649,10 @@ export function construireEtat(now: number = Date.now()): Etat {
   });
 
   return {
-    v: 3, genereLe: now, jour: jourDe(now), seq,
+    v: 4, genereLe: now, jour: jourDe(now), seq,
     utilisateurs, chauffeurs: CHAUFFEURS.map(({ prenom: _p, libelleVehicule: _l, ...c }) => c), clients: clientsReferentiel(),
     motifsFlotte: MOTIFS_FLOTTE.slice(), motifs: MOTIFS_RETARD.slice(), pointsClients, vehicules, exps, ncs, journees, controles, pleins,
-    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [],
+    avis, alertes, photos: {}, gps, liensRevoques: [], chargements, accidents, documents: documentsDemo(now), rapportDest: [], ...relationClientDemo(exps, now),
   };
 }
 
@@ -694,7 +699,7 @@ export function etat(): Etat {
     if (brut) {
       const e = JSON.parse(brut) as Etat;
       // Les dates de la démo sont relatives à aujourd'hui : un autre jour (ou 12 h plus tard), on repart à neuf
-      if (e.v === 3 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
+      if (e.v === 4 && e.jour === jourDe(Date.now()) && Date.now() - e.genereLe < 12 * 3600 * 1000) {
         enMemoire = e;
         return e;
       }
@@ -731,3 +736,36 @@ export type { Pt };
 export { longueurKm, chemin };
 export const etiquetteConformite = (c: ConformiteLivraison) => c;
 export { telephoneClient };
+
+// ─── Relation client (messages, rendez-vous, réclamations) ──────────────────────────────
+
+export const MODELES_MESSAGES = {
+  en_route: "Bonjour {client}, votre livraison DMC (commande {commande}) est en route avec {chauffeur}. Suivez-la en direct : {lien}",
+  livre: "Bonjour {client}, votre commande DMC {commande} a été livrée. Merci de votre confiance ! Donnez-nous votre avis ou signalez un problème : {lien}",
+  rdv: "Bonjour {client}, DMC vous propose de choisir votre créneau de livraison (commande {commande}) : {lien}",
+  rdv_confirme: "Bonjour {client}, votre livraison DMC (commande {commande}) est confirmée le {date}, {creneau}. Nous vous préviendrons quand le chauffeur partira.",
+};
+
+function relationClientDemo(exps: ExpD[], now: number): Pick<Etat, "rdvs" | "reclamations" | "messages" | "notif"> {
+  const internes = exps.filter((e) => e.modeLivraison === "interne");
+  const livrees = internes.filter((e) => e.mission?.statut === "livre");
+  const ouvertes = internes.filter((e) => !e.mission || e.mission.statut === "a_recuperer");
+  const lendemain = jourDe(now + J);
+  const rdvs: RdvD[] = ouvertes.slice(0, 3).map((e, i) => ({
+    id: `RDV-${i + 1}`, expId: e.id, date: i < 2 ? lendemain : jourDe(now + 2 * J), creneau: i % 2 ? "apres_midi" : "matin",
+    creneauLabel: i % 2 ? "Après-midi (14 h – 17 h)" : "Matin (8 h – 12 h)", source: "client",
+  }));
+  const reclamations: Reclamation[] = livrees.slice(0, 2).map((e, i) => ({
+    id: `REC-${i + 1}`, at: iso(now - (i + 1) * 5 * 3600000), expId: e.id, client: e.nomClient,
+    type: i ? "retard" : "manquant", typeLabel: i ? "Retard ou problème de rendez-vous" : "Marchandise manquante",
+    description: i ? "Le camion est arrivé en fin de journée alors que nous attendions le matin." : "Il manque 2 colis sur les 14 annoncés sur le bon de livraison.",
+    telephone: telephoneClient(Math.max(0, CLIENTS.findIndex((c) => c.id === e.clientRefId))), fichier: "", statut: i ? "en_cours" : "nouvelle", ncId: "",
+    suite: i ? "Hier 16:10 — Mamadou Diallo : client rappelé, avoir proposé." : "", chauffeur: e.chauffeur ?? "",
+  }));
+  const messages: MessageClient[] = livrees.slice(0, 4).flatMap((e, i) => [{
+    id: `MSG-${i}a`, at: iso(now - (i + 2) * 3600000 * 2), expId: e.id, client: e.nomClient, telephone: telephoneClient(Math.max(0, CLIENTS.findIndex((c) => c.id === e.clientRefId))), canal: "webhook",
+    type: "en_route", typeLabel: "Livraison en route", message: MODELES_MESSAGES.en_route.replace("{client}", e.nomClient).replace("{commande}", e.numCmdNav).replace("{chauffeur}", (e.chauffeur ?? "").split(" ")[0]).replace("{lien}", "https://…/suivi/…"),
+    statut: "envoye" as const, erreur: "", par: "automatique",
+  }]);
+  return { rdvs, reclamations, messages, notif: { canal: "aucun", auto: false, modeles: { ...MODELES_MESSAGES } } };
+}

@@ -18,6 +18,14 @@ import type {
   AccidentInput,
   AccidentsReponse,
   AnomaliesCarburantReponse,
+  MessageClient,
+  ParamsNotifications,
+  ParamsNotificationsInput,
+  RdvClientReponse,
+  RendezVousReponse,
+  ReclamationsReponse,
+  ResultatMessage,
+  TypeMessageClient,
   DocumentInput,
   DocumentsReponse,
   ExportMensuel,
@@ -84,7 +92,7 @@ class ApiError extends Error {
 /** Les liens de suivi « DEMO-… » restent lisibles même sur un autre appareil (la démo se reconstruit à l'identique). */
 function versDemo(action: string, params: Record<string, unknown>): boolean {
   if (demoActif()) return true;
-  return (action === "getSuiviClient" || action === "avisClient") && String(params.token ?? "").startsWith("DEMO-");
+  return ["getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient"].includes(action) && String(params.token ?? "").startsWith("DEMO-");
 }
 
 async function appelerDemo<T>(action: string, params: Record<string, unknown>): Promise<T> {
@@ -101,7 +109,7 @@ type ParamValue = Primitive | object | Primitive[] | object[];
 
 // ─── Session sécurisée ───────────────────────────────────────────────────────
 // Le jeton signé émis à la connexion est joint à chaque appel ; le serveur en déduit l'identité.
-const ACTIONS_SANS_JETON = new Set(["googleLogin", "pinLogin", "getSuiviClient", "avisClient", "gps"]);
+const ACTIONS_SANS_JETON = new Set(["googleLogin", "pinLogin", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient", "gps"]);
 
 function jetonSession(): string | undefined {
   try {
@@ -771,6 +779,9 @@ export const chauffeur = {
 /** Pages publiques (client final) : aucune connexion, accès par jeton expirable. */
 export const suiviClient = {
   get: (token: string) => apiGet<SuiviClientReponse>("getSuiviClient", { token }),
+  rdv: (token: string) => apiGet<RdvClientReponse>("getRdvClient", { token }),
+  choisirRdv: (token: string, date: string, creneau: string) => apiPost<{ ok: true; date: string; creneau: string; creneauLabel: string }>("choisirRdv", { token, date, creneau }),
+  reclamation: (input: { token: string; type: string; description: string; telephone?: string; photo?: string }) => apiPost<{ ok: true }>("reclamationClient", input),
   avis: (token: string, note: number, commentaire?: string) => apiPost<{ ok: true }>("avisClient", { token, note, commentaire }),
 };
 
@@ -801,6 +812,17 @@ export const flotteSuivi = {
     apiPost<{ ok: true; destinataires: number }>("envoyerRapportQuotidien", { acteurEmail, date, moiSeulement }),
   paramsRapport: (acteurEmail: string) => apiGet<ParamsRapport>("getParamsRapport", { acteurEmail }),
   majParamsRapport: (acteurEmail: string, destinataires: string) => apiPost<{ ok: true; destinataires: string[] }>("setParamsRapport", { acteurEmail, destinataires }),
+  paramsNotifications: (acteurEmail: string) => apiGet<ParamsNotifications>("getParamsNotifications", { acteurEmail }),
+  majParamsNotifications: (input: ParamsNotificationsInput) => apiPost<ParamsNotifications>("setParamsNotifications", input as unknown as Record<string, ParamValue>),
+  messagesClient: (acteurEmail: string) => apiGet<{ messages: MessageClient[] }>("getNotificationsClient", { acteurEmail }),
+  envoyerMessage: (acteurEmail: string, expId: string, type: TypeMessageClient) => apiPost<ResultatMessage>("envoyerNotificationClient", { acteurEmail, expId, type }),
+  testerMessage: (acteurEmail: string, telephone: string) => apiPost<{ ok: true }>("envoyerNotificationTest", { acteurEmail, telephone }),
+  rendezVous: (acteurEmail: string) => apiGet<RendezVousReponse>("getRendezVous", { acteurEmail }),
+  lienRdv: (acteurEmail: string, expId: string) => apiPost<{ lien: string; message: string; telephone: string; lienWhatsApp: string }>("creerLienRdv", { acteurEmail, expId }),
+  envoyerLienRdv: (acteurEmail: string, expId: string) => apiPost<ResultatMessage>("creerLienRdv", { acteurEmail, expId, envoyer: true }),
+  annulerRdv: (acteurEmail: string, id: string) => apiPost<{ ok: true }>("annulerRdv", { acteurEmail, id }),
+  reclamations: (acteurEmail: string) => apiGet<ReclamationsReponse>("getReclamations", { acteurEmail }),
+  majReclamation: (input: { acteurEmail: string; id: string; statut?: "nouvelle" | "en_cours" | "resolue"; note?: string }) => apiPost<{ ok: true }>("majReclamation", input),
   documents: (acteurEmail: string) => apiGet<DocumentsReponse>("getDocumentsFlotte", { acteurEmail }),
   majDocument: (input: DocumentInput) => apiPost<{ ok: true; id: string }>("majDocumentFlotte", input as unknown as Record<string, ParamValue>),
   supprimerDocument: (acteurEmail: string, id: string) => apiPost<{ ok: true }>("supprimerDocumentFlotte", { acteurEmail, id }),

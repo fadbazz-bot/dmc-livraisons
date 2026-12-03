@@ -29,6 +29,10 @@ import ChauffeursKpiPage from "@/pages/flotte/ChauffeursKpi";
 import VehiculesPage from "@/pages/flotte/Vehicules";
 import ChargementsPage from "@/pages/flotte/Chargements";
 import DocumentsPage from "@/pages/flotte/Documents";
+import MessagesPage from "@/pages/flotte/Messages";
+import RendezVousPage from "@/pages/flotte/RendezVous";
+import ReclamationsPage from "@/pages/flotte/Reclamations";
+import RdvClientPage from "@/pages/RdvClient";
 import CarburantPage from "@/pages/flotte/Carburant";
 import ExportPage from "@/pages/flotte/Export";
 import AccidentsPage from "@/pages/flotte/Accidents";
@@ -100,6 +104,9 @@ function AppRouter() {
       <Route path="/flotte/vehicules"       component={VehiculesPage} />
       <Route path="/flotte/chargements"     component={ChargementsPage} />
       <Route path="/flotte/documents"       component={DocumentsPage} />
+      <Route path="/flotte/rendez-vous"     component={RendezVousPage} />
+      <Route path="/flotte/reclamations"    component={ReclamationsPage} />
+      <Route path="/flotte/messages"        component={MessagesPage} />
       <Route path="/flotte/carburant"       component={CarburantPage} />
       <Route path="/flotte/export"          component={ExportPage} />
       <Route path="/flotte/accidents"       component={AccidentsPage} />
@@ -130,6 +137,7 @@ export default function App() {
       <Switch>
         {/* Page publique du client final : aucune connexion, accès par lien expirable */}
         <Route path="/suivi/:token" component={SuiviClientPage} />
+        <Route path="/rdv/:token" component={RdvClientPage} />
         <Route path="/demo" component={DemoEntree} />
         <Route component={AuthenticatedApp} />
       </Switch>
