@@ -10,6 +10,8 @@ import { useToast } from "@/components/Toast";
 import { PageHeader } from "@/components/PageHeader";
 import { Modal } from "@/components/Modal";
 import { MultiPhotoCapture } from "@/components/MultiPhotoCapture";
+import { ChoixCommandes } from "@/components/ChoixCommandes";
+import { splitNumCmd } from "@/lib/commandes";
 import { SignaturePad } from "@/components/SignaturePad";
 import { ScanQr, lireQrBon } from "@/components/ScanQr";
 import { ModaleControleVehicule, ModalePlein } from "@/components/chauffeur/ModalesVehicule";
@@ -729,6 +731,12 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
   const [typeReserve, setTypeReserve] = useState<TypeReserve>("colis_abime");
   const [descReserve, setDescReserve] = useState("");
   const [photosReserve, setPhotosReserve] = useState<string[]>([]);
+  // Plusieurs commandes dans la livraison : on coche celles réellement livrées
+  const commandes = useMemo(() => splitNumCmd(m.numCmd), [m.numCmd]);
+  const plusieurs = commandes.length > 1;
+  const [livrees, setLivrees] = useState<Set<string>>(() => new Set(commandes));
+  const [motifPartiel, setMotifPartiel] = useState("");
+  const partiel = plusieurs && livrees.size < commandes.length;
 
   // Dès l'ouverture : sommes-nous bien chez le client ?
   useEffect(() => {
@@ -742,6 +750,8 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
   }, [m.point]);
 
   async function valider() {
+    if (plusieurs && livrees.size === 0) { toast.error("Cochez au moins une commande livrée (sinon utilisez « Livraison impossible »)."); return; }
+    if (partiel && motifPartiel.trim().length < 5) { toast.error("Expliquez pourquoi certaines commandes n'ont pas été livrées."); return; }
     if (photos.length < photosMin) { toast.error(`Prenez au moins ${photosMin} photo de la marchandise déchargée.`); return; }
     if (blObligatoire && photosBl.length < 1) { toast.error("Photographiez le bon de livraison signé par le client."); return; }
     if (horsZone && horsZoneMotif.trim().length < 5) { toast.error("Vous êtes loin de l'adresse du client : expliquez pourquoi."); return; }
@@ -749,6 +759,7 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
     if (avecReserve && photosReserve.length < 1) { toast.error("Prenez une photo de la réserve (colis abîmé, manque…)."); return; }
     setEnvoi(true);
     const ok = await onValider({
+      ...(plusieurs ? { commandesLivrees: Array.from(livrees), motifPartiel: partiel ? motifPartiel.trim() : undefined } : {}),
       photos, photosBl, signature: signature ?? undefined, signataire: signataire.trim(), commentaire: commentaire.trim(), horsZoneMotif: horsZoneMotif.trim() || undefined,
       ...(avecReserve ? { reserve: { type: typeReserve, description: descReserve.trim() }, photosReserve } : {}),
     });
@@ -776,6 +787,25 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
             Vous êtes à <strong>{formatDistance(horsZone.d)}</strong> de l'adresse enregistrée. Si la livraison se fait vraiment ici, expliquez pourquoi : le responsable sera prévenu.
             <textarea className="input mt-2 w-full" rows={2} value={horsZoneMotif} onChange={(e) => setHorsZoneMotif(e.target.value)} placeholder="Ex. : le client a demandé de décharger sur son autre site" />
           </Bandeau>
+        )}
+        {plusieurs && (
+          <div className="space-y-2">
+            <ChoixCommandes
+              commandes={commandes}
+              selection={livrees}
+              onChange={setLivrees}
+              titre="Commandes livrées à ce client"
+              avertissement={(n) => `${n} commande(s) non livrée(s) : vous les rapportez, le responsable est prévenu et le commercial pourra les reprogrammer.`}
+            />
+            {partiel && (
+              <input
+                className="input w-full"
+                value={motifPartiel}
+                onChange={(e) => setMotifPartiel(e.target.value)}
+                placeholder="Pourquoi certaines commandes ne sont pas livrées ? (obligatoire)"
+              />
+            )}
+          </div>
         )}
         <MultiPhotoCapture
           label="Photos de la marchandise déchargée"

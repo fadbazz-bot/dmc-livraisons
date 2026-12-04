@@ -4,13 +4,12 @@ import { dansPeriode, periodeDepuisPreset, periodeDepuisSauvegarde, type Periode
 import { memeMagasin, porteeDe } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Search, RefreshCw, KeyRound, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera } from "lucide-react";
+import { Search, RefreshCw, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { Expedition, StatutExpedition } from "@/types/domain";
 import { StatutBadge, STATUT_BAR } from "@/components/StatutBadge";
 import { JalonTimeline } from "@/components/JalonTimeline";
 import { PageHeader } from "@/components/PageHeader";
-import { CodeRetraitModal } from "@/components/modals/CodeRetraitModal";
 import { BonLivraisonModal } from "@/components/modals/BonLivraisonModal";
 import { useAuth } from "@/lib/auth";
 import { formatDuree, formatJourLong, formatTime, jourISO } from "@/lib/format";
@@ -78,7 +77,6 @@ export default function FileCommandesPage() {
   const [filtresOuverts, setFiltresOuverts] = useState(false);
   const [limite, setLimite] = useState(PAGE);
 
-  const [codeExp, setCodeExp] = useState<Expedition | null>(null);
   const [bonExp, setBonExp] = useState<Expedition | null>(null);
 
   // Mémorise la période, le tri et « mes commandes » d'une visite à l'autre
@@ -96,11 +94,10 @@ export default function FileCommandesPage() {
   }, [search, statut, periode, tri, mes, site, zone, commercial, mode, reliquats]);
 
   /**
-   * Code de retrait : tout commercial (quel que soit le site ou l'auteur de la
+   * Bon de livraison : tout commercial (quel que soit le site ou l'auteur de la
    * commande) et l'admin — le client peut se présenter sur un autre site.
-   * Le backend re-vérifie l'autorisation.
    */
-  const peutVoirCode = !!user && (user.role === "admin" || user.role === "commercial");
+  const peutVoirBon = !!user && (user.role === "admin" || user.role === "commercial");
   const estCommercial = user?.role === "commercial";
 
   const cloisonne = user?.role === "coordinateur" || user?.role === "responsable";
@@ -395,9 +392,7 @@ export default function FileCommandesPage() {
                     <ExpeditionRow
                       key={e.id}
                       exp={e}
-                      showCode={peutVoirCode}
-                      showBon={peutVoirCode && !!e.tEntreeSite}
-                      onShowCode={() => setCodeExp(e)}
+                      showBon={peutVoirBon && !!e.tEntreeSite}
                       onShowBon={() => setBonExp(e)}
                     />
                   ))}
@@ -419,7 +414,6 @@ export default function FileCommandesPage() {
         )}
       </div>
 
-      {codeExp && <CodeRetraitModal exp={codeExp} open onClose={() => setCodeExp(null)} />}
       {bonExp && <BonLivraisonModal exp={bonExp} open onClose={() => setBonExp(null)} />}
     </div>
   );
@@ -477,15 +471,11 @@ function Toggle({ checked, onChange, label }: { checked: boolean; onChange: (v: 
 
 function ExpeditionRow({
   exp,
-  showCode,
   showBon,
-  onShowCode,
   onShowBon,
 }: {
   exp: Expedition;
-  showCode: boolean;
   showBon: boolean;
-  onShowCode: () => void;
   onShowBon: () => void;
 }) {
   return (
@@ -558,30 +548,17 @@ function ExpeditionRow({
               Photos ({exp.nbPhotosChargement ?? 0})
             </a>
           )}
-          {(showBon || showCode) && (
+          {showBon && (
             <div className="flex items-center gap-2 max-sm:ml-auto">
-              {showBon && (
-                <button
-                  type="button"
-                  onClick={onShowBon}
-                  className="btn-outline px-2.5 py-1.5 text-[13px]"
-                  title="Imprimer le bon de livraison à remettre au chauffeur"
-                >
-                  <FileText className="h-3.5 w-3.5 text-slate-500" />
-                  Bon
-                </button>
-              )}
-              {showCode && (
-                <button
-                  type="button"
-                  onClick={onShowCode}
-                  className="btn-outline border-brand-200 bg-brand-50 px-2.5 py-1.5 text-[13px] text-brand-800 hover:bg-brand-100"
-                  title="Voir le code de retrait (consultation tracée)"
-                >
-                  <KeyRound className="h-3.5 w-3.5" />
-                  Code de retrait
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={onShowBon}
+                className="btn-outline px-2.5 py-1.5 text-[13px]"
+                title="Imprimer le bon de livraison à remettre au chauffeur"
+              >
+                <FileText className="h-3.5 w-3.5 text-slate-500" />
+                Bon
+              </button>
             </div>
           )}
         </div>

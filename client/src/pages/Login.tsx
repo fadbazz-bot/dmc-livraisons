@@ -11,9 +11,9 @@ const SITES = ["Dakar", "Diamniadio"] as const;
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 const ETAPES = [
-  { titre: "Instruction", detail: "Le commercial crée la demande et reçoit le code de retrait." },
+  { titre: "Instruction", detail: "Le commercial crée la demande avec les commandes à livrer." },
   { titre: "Entrée sur le site", detail: "Le poste de garde contrôle le véhicule et le chauffeur." },
-  { titre: "Chargement", detail: "Le responsable valide le code du client et lance la préparation." },
+  { titre: "Chargement", detail: "Le responsable confirme l’arrivée du client (photo de sa plaque) et lance la préparation." },
   { titre: "Sortie", detail: "Le poste de garde valide le départ avec les photos du chargement." },
 ];
 

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Camera, Check, AlertTriangle } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -6,6 +6,8 @@ import type { Expedition } from "@/types/domain";
 import { Modal } from "@/components/Modal";
 import { ExpInfoBlock } from "@/components/modals/ExpInfoBlock";
 import { MultiPhotoCapture } from "@/components/MultiPhotoCapture";
+import { ChoixCommandes } from "@/components/ChoixCommandes";
+import { splitNumCmd } from "@/lib/commandes";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
 import { formatDuree } from "@/lib/format";
@@ -25,6 +27,10 @@ export function SortieSiteModal({ exp, open, onClose }: Props) {
   const qc = useQueryClient();
   const [photos, setPhotos] = useState<string[]>([]);
   const [derogation, setDerogation] = useState("");
+  // Plusieurs commandes sur le véhicule : le garde coche celles qu'il voit partir
+  const commandes = useMemo(() => splitNumCmd(exp.numCmdNav), [exp.numCmdNav]);
+  const plusieurs = commandes.length > 1;
+  const [selection, setSelection] = useState<Set<string>>(() => new Set(commandes));
   const nbChargement = exp.nbPhotosChargement ?? 0;
   // Ancien backend (champ absent) : pas de contrôle, comme avant.
   const photosOk = exp.nbPhotosChargement === undefined || nbChargement >= PHOTOS_MIN;
@@ -37,13 +43,14 @@ export function SortieSiteModal({ exp, open, onClose }: Props) {
         acteurNom: user.nom,
         photosVehiculeUrls: photos,
         derogationMotif: photosOk ? undefined : derogation.trim(),
+        commandesChargees: plusieurs ? Array.from(selection) : undefined,
       });
     },
     onSuccess: (res) => {
       const msg = res.enRetard
         ? `Sortie validée — retard ${res.dureeMin} min, justification requise`
         : `Sortie validée — ${res.dureeMin} min, dans les temps`;
-      toast.success(msg);
+      toast.success(res.reliquat ? `${msg} — reste au magasin : ${res.reliquat.numCmdNav}` : msg);
       qc.invalidateQueries({ queryKey: ["expeditions"] });
       setPhotos([]);
       setDerogation("");
@@ -59,7 +66,7 @@ export function SortieSiteModal({ exp, open, onClose }: Props) {
       ? Math.round((Date.now() - new Date(debutService).getTime()) / 60000)
       : null;
 
-  const canSubmit = photos.length > 0 && (photosOk || derogation.trim().length >= 5) && !m.isPending;
+  const canSubmit = photos.length > 0 && (!plusieurs || selection.size > 0) && (photosOk || derogation.trim().length >= 5) && !m.isPending;
 
   return (
     <Modal
@@ -98,6 +105,16 @@ export function SortieSiteModal({ exp, open, onClose }: Props) {
     >
       <div className="space-y-4">
         <ExpInfoBlock exp={exp} />
+
+        {plusieurs && (
+          <ChoixCommandes
+            commandes={commandes}
+            selection={selection}
+            onChange={setSelection}
+            titre="Commandes que tu vois sortir sur ce véhicule"
+            avertissement={(n) => `${n} commande(s) ne partent pas : elles seront remises en attente au magasin (nouvelle demande) et le commercial sera prévenu.`}
+          />
+        )}
 
         {photosOk ? (
           <div className="flex items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm text-emerald-900">

@@ -44,6 +44,23 @@ function utilisateurParEmail(email: string | undefined): Utilisateur | undefined
 function chauffeurParEmail(email: string | undefined): ChauffeurFlotte | undefined {
   return etat().chauffeurs.find((c) => (c.email || "").toLowerCase() === String(email || "").toLowerCase());
 }
+/** Démo : mêmes règles que le serveur — un N° de commande ne peut pas être programmé deux fois dans le même magasin. */
+function conflitsCmd(s: { exps: ExpD[] }, nums: string[], zones: string[]) {
+  const cle = (x: string) => String(x).toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const voulues = new Map(nums.map((n) => [cle(n), n]));
+  const zs = new Set(zones.map((z) => String(z).trim().toLowerCase()));
+  const out: Array<{ numCmd: string; expId: string; zone: string; statut: string; client: string; commercial: string; creeLe: string }> = [];
+  s.exps.forEach((e) => {
+    if (["annulee", "annule", "supprimee"].includes(String(e.statut).toLowerCase())) return;
+    if (!zs.has(String(e.zone).trim().toLowerCase())) return;
+    String(e.numCmdNav || "").split(/[/,;]/).forEach((n) => {
+      const v = voulues.get(cle(n));
+      if (v) out.push({ numCmd: v, expId: e.id, zone: e.zone, statut: e.statut, client: e.nomClient, commercial: e.nomActeurCommercial || "", creeLe: String(e.t0 ?? "").slice(0, 10) });
+    });
+  });
+  return out;
+}
+
 function expParId(id: string): ExpD {
   const e = etat().exps.find((x) => x.id === id);
   if (!e) throw new Error("Expédition introuvable");
@@ -837,11 +854,15 @@ async function traiter(action: string, p: any): Promise<any> {
     }
     case "getExpedition": return expParId(p.id);
     case "getCommandes": return [];
-    case "getCodeRetrait": {
-      const e = expParId(p.expId);
-      return { ok: true, expId: e.id, codeRetrait: e.codeRetrait, numCmdNav: e.numCmdNav, nomClient: e.nomClient, zone: e.zone, consultedAt: iso(now), consultedByRole: u?.role ?? "admin" };
+    case "verifierCommandes": {
+      const nums = Array.isArray(p.numCmds) ? p.numCmds : [];
+      const zones: string[] = Array.isArray(p.zones) ? p.zones : [];
+      return { ok: true, nums, doublons: [], invalides: [], conflits: conflitsCmd(s, nums, zones) };
     }
     case "createCommande": {
+      const liste = String(p.numCmdNav || "").split(/[/,;\n]/).map((x) => x.trim().toUpperCase().replace(/\s+/g, "")).filter(Boolean);
+      const conflitsDemo = conflitsCmd(s, liste, (p.expeditions ?? []).map((x: any) => x.magasinLabel || x.zone));
+      if (conflitsDemo.length) throw new Error(`Commande déjà programmée : ${conflitsDemo[0].numCmd} est déjà prévue pour ${conflitsDemo[0].zone}. Une même commande ne peut pas être livrée deux fois dans le même magasin.`);
       const cmdId = prochainId("CMD");
       const cli = CLIENTS.find((c) => c.nom.toLowerCase() === String(p.nomClient || "").toLowerCase());
       const interne = p.modeLivraison === "interne";
@@ -863,7 +884,7 @@ async function traiter(action: string, p: any): Promise<any> {
           codeRetrait: String(Math.floor(1000 + Math.random() * 9000)),
         };
         s.exps.unshift(e);
-        out.push({ id, numExpedition: e.numExpedition, zone, magasinLabel: zone, magasinEmail: x.magasinEmail ?? "", magasinNom: x.magasinNom ?? resp?.nom ?? "", codeRetrait: e.codeRetrait, modeLivraison: e.modeLivraison, dateLivraisonPrevue: prevue, urgent: !!p.urgent });
+        out.push({ id, numExpedition: e.numExpedition, zone, magasinLabel: zone, magasinEmail: x.magasinEmail ?? "", magasinNom: x.magasinNom ?? resp?.nom ?? "", modeLivraison: e.modeLivraison, dateLivraisonPrevue: prevue, urgent: !!p.urgent });
       });
       sauver();
       return { ok: true, cmdId, expeditions: out };
@@ -894,6 +915,7 @@ async function traiter(action: string, p: any): Promise<any> {
       const e = expParId(p.expId);
       const debut = Date.parse(e.tEntreeSite ?? e.t0!);
       const dureeMin = Math.max(1, Math.round((now - debut) / MIN));
+      if (Array.isArray(p.commandesChargees) && p.commandesChargees.length > 0) e.numCmdNav = p.commandesChargees.join(" / ");
       e.tSortieSite = iso(now); e.dureeService = dureeMin;
       e.dureePreparation = e.tChargementFini ? Math.round((now - Date.parse(e.tChargementFini)) / MIN) : null;
       const enRetard = dureeMin > 30;

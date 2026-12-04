@@ -239,11 +239,22 @@ export const auth = {
 
 // ─── Commandes & expéditions ─────────────────────────────────────────────────
 
+export interface VerifCommandes {
+  ok: true;
+  nums: string[];
+  doublons: string[];
+  invalides: string[];
+  conflits: Array<{ numCmd: string; expId: string; zone: string; statut: string; client: string; commercial: string; creeLe: string }>;
+}
+
 export const commandes = {
   list: (filters?: { site?: string; zone?: string; statut?: string }) =>
     apiGet<Commande[]>("getCommandes", filters ?? {}),
   create: (input: CreateCommandeInput) =>
     apiPost<CreateCommandeResult>("createCommande", input as unknown as Record<string, ParamValue>),
+  /** Contrôle anti-doublon avant création : ces N° sont-ils déjà programmés dans ces magasins ? */
+  verifier: (numCmds: string[], zones: string[]) =>
+    apiGet<VerifCommandes>("verifierCommandes", { numCmds, zones }),
 };
 
 export const expeditions = {
@@ -252,21 +263,6 @@ export const expeditions = {
   get: (id: string) => apiGet<Expedition>("getExpedition", { id }),
   add: (input: { cmdId: string; zone: string; commercialEmail: string; commercialNom?: string }) =>
     apiPost<{ ok: true; expId: string; zone: string }>("addExpedition", input),
-  /**
-   * Récupère le codeRetrait d'une expédition. Restreint côté backend à
-   * l'admin et au commercial créateur. Chaque accès est tracé dans EVENEMENTS.
-   */
-  getCodeRetrait: (expId: string, acteurEmail: string) =>
-    apiGet<{
-      ok: true;
-      expId: string;
-      codeRetrait: string;
-      numCmdNav: string;
-      nomClient: string;
-      zone: string;
-      consultedAt: string;
-      consultedByRole: string;
-    }>("getCodeRetrait", { expId, acteurEmail }),
 };
 
 // ─── Jalons v2 — actions terrain ─────────────────────────────────────────────
@@ -309,7 +305,7 @@ export const jalons = {
       { expId, ...ctx },
     ),
 
-  /** Responsable magasin saisit le code PIN remis par le client → chargement enclenché */
+  /** Responsable magasin confirme l’arrivée du client (photo de sa plaque) → chargement enclenché */
   /**
    * Saisie du code (v3). Si `commandesChargees` est fourni et ne couvre
    * qu'une partie des N° commande de l'expédition, un reliquat est créé
@@ -319,12 +315,11 @@ export const jalons = {
   saisieCode: (
     expId: string,
     ctx: ActeurContext & {
-      /** plaque = photo de la plaque au magasin ; pieton = client sans véhicule ; code = ancien code PIN (transition) */
-      preuve: "plaque" | "pieton" | "code";
+      /** plaque = photo de la plaque au magasin ; pieton = client sans véhicule */
+      preuve: "plaque" | "pieton";
       photoPlaqueMagasin?: string;
       plaqueConforme?: boolean;
       commentaire?: string;
-      codeRetraitSaisi?: string;
       commandesChargees?: string[];
     },
   ) =>
@@ -333,7 +328,7 @@ export const jalons = {
       tSaisieCode: string;
       preuve: string;
       plaqueConforme: boolean;
-      reliquat: { id: string; numCmdNav: string; codeRetrait: string; zone: string } | null;
+      reliquat: { id: string; numCmdNav: string; zone: string } | null;
     }>("jalon_saisie_code", { expId, ...ctx }),
 
   /**
@@ -342,9 +337,16 @@ export const jalons = {
    */
   sortieSite: (
     expId: string,
-    ctx: ActeurContext & { photosVehiculeUrls: string[]; derogationMotif?: string },
+    ctx: ActeurContext & { photosVehiculeUrls: string[]; derogationMotif?: string; commandesChargees?: string[] },
   ) =>
-    apiPost<{ ok: true; tSortieSite: string; dureeMin: number; enRetard: boolean; nbPhotos: number }>(
+    apiPost<{
+      ok: true;
+      tSortieSite: string;
+      dureeMin: number;
+      enRetard: boolean;
+      nbPhotos: number;
+      reliquat?: { id: string; numCmdNav: string; zone: string } | null;
+    }>(
       "jalon_sortie_site",
       { expId, ...ctx },
     ),

@@ -7,3 +7,4 @@ node --check "$TMP/Code.js" && vert "✓ Syntaxe de Code.gs" || { rouge "✗ Err
 rm -rf "$TMP"
 # Scénarios du connecteur IRIS (simulés, sans accès à IRIS ni à Google)
 node tests/iris.test.mjs || { rouge "✗ Test IRIS en échec : ne pas envoyer."; exit 1; }
+node tests/commandes.test.mjs || { rouge "✗ Test des commandes en échec : ne pas envoyer."; exit 1; }

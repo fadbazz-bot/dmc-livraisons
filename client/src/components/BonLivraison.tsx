@@ -5,8 +5,6 @@ import { formatDateTime } from "@/lib/format";
 
 interface BonLivraisonProps {
   exp: Expedition;
-  /** Code de retrait (à demander via API, sécurisé) */
-  codeRetrait: string;
   /** Data URL de la photo permis chauffeur (récupérée via API medias) */
   photoPermisUrl: string | null;
   /** Optionnel — photo de plaque pour archives */
@@ -22,7 +20,7 @@ interface BonLivraisonProps {
  * Styles inline + classes Tailwind compatibles print : @media print masque le reste.
  */
 export const BonLivraison = forwardRef<HTMLDivElement, BonLivraisonProps>(function BonLivraison(
-  { exp, codeRetrait, photoPermisUrl, photoPlaqueUrl, commercialNom },
+  { exp, photoPermisUrl, photoPlaqueUrl, commercialNom },
   ref,
 ) {
   const dateEmission = formatDateTime(new Date().toISOString());
@@ -87,28 +85,19 @@ export const BonLivraison = forwardRef<HTMLDivElement, BonLivraisonProps>(functi
         <PhotoSlot title="Plaque du véhicule" url={photoPlaqueUrl ?? null} />
       </div>
 
-      {/* Code de livraison — bloc très visible */}
+      {/* QR code du bon — retrouve la livraison sans erreur de saisie */}
       <div className="mt-5 mb-5 border-4 border-brand-900 rounded-lg p-4 bg-brand-50">
-        <div className="text-xs font-bold uppercase tracking-widest text-brand-900 mb-1">
-          Code de livraison
+        <div className="flex items-center gap-4">
+          {qr ? (
+            <img src={qr} alt="QR code du bon" width={110} height={110} />
+          ) : (
+            <div className="h-[110px] w-[110px] rounded bg-white" />
+          )}
+          <div className="text-xs text-slate-700">
+            <strong>QR code du bon.</strong> Scanné au poste de garde, au magasin et par le chauffeur DMC pour
+            retrouver la livraison sans erreur de saisie.
+          </div>
         </div>
-        <div className="flex items-center justify-between gap-4">
-          <div className="font-mono font-bold text-4xl tracking-[0.5em] text-brand-900">
-            {codeRetrait || "— — — —"}
-          </div>
-          <div className="text-xs text-slate-700 max-w-[200px]">
-            À remettre au responsable du magasin pour enclencher le chargement.
-          </div>
-        </div>
-        {qr && (
-          <div className="mt-3 flex items-center gap-3 border-t border-brand-900/30 pt-3">
-            <img src={qr} alt="QR code du bon" width={88} height={88} />
-            <div className="text-xs text-slate-700">
-              <strong>QR code du bon.</strong> Scanné au poste de garde et par le chauffeur DMC pour retrouver la commande sans erreur de saisie.
-              Il ne contient aucun code de retrait.
-            </div>
-          </div>
-        )}
       </div>
 
       {/* Signatures */}

@@ -5,7 +5,6 @@ import {
   ShoppingBag,
   Building2,
   Hash,
-  Copy,
   CheckCircle2,
   Check,
   AlertCircle,
@@ -16,6 +15,8 @@ import {
   XCircle,
   Database,
   History,
+  Plus,
+  X,
 } from "lucide-react";
 import { api } from "@/api/appsScript";
 import { useAuth } from "@/lib/auth";
@@ -25,6 +26,7 @@ import { MAGASINS, findMagasin, type Magasin } from "@/types/magasins";
 import type { CreateCommandeInput, CreateCommandeResult, ModeLivraison } from "@/types/domain";
 import { cn } from "@/lib/cn";
 import { calculerDatePrevueLocale, formatDateLisible } from "@/lib/flotte";
+import { ajouterCmd, cleCmd } from "@/lib/commandes";
 
 const CLIENT_HISTORY_KEY = "dmc.client_history.v1";
 const MAX_CLIENT_HISTORY = 40;
@@ -33,7 +35,7 @@ const MAX_CLIENT_HISTORY = 40;
  * Nouvelle demande de préparation — flux v3.
  *
  * Le commercial coche directement les magasins concernés parmi les 6 (Dakar +
- * Diamniadio). Une coche = une expédition créée avec son propre code PIN.
+ * Diamniadio). Une coche = une expédition créée (toutes les commandes de la demande y sont rattachées).
  * Le "site" de la commande est dérivé : si tous les magasins cochés sont sur
  * le même site, c'est ce site ; sinon "Mixte" (mais on garde le site du
  * premier coché pour la rétrocompat avec Code.gs qui exige un site).
@@ -45,11 +47,13 @@ export default function NouvelleDemandePage() {
 
   const [modeLivraison, setModeLivraison] = useState<ModeLivraison>("externe");
   const [urgent, setUrgent] = useState(false); // livraison interne le jour même
-  const [numCmdNav, setNumCmdNav] = useState("");
+  const [commandes, setCommandes] = useState<string[]>([]); // N° de commande à livrer (un ou plusieurs)
+  const [saisieCmd, setSaisieCmd] = useState("");
+  const [erreurCmd, setErreurCmd] = useState("");
   const [client, setClient] = useState("");
   const [clientHistory, setClientHistory] = useState<string[]>([]);
   const [selectedMagIds, setSelectedMagIds] = useState<Set<string>>(new Set());
-  const [createdCodes, setCreatedCodes] = useState<CreateCommandeResult | null>(null);
+  const [created, setCreated] = useState<{ res: CreateCommandeResult; commandes: string[] } | null>(null);
 
   // Date prévue calculée auto si mode interne (preview client-side)
   const datePrevue = useMemo(
@@ -88,6 +92,31 @@ export default function NouvelleDemandePage() {
     return selectedMagasins[0].site; // mixed → on prend le premier
   }, [selectedMagasins]);
 
+  // Anti-doublon : une même commande ne peut pas être programmée deux fois dans le même magasin.
+  // Contrôle en direct dès qu'on a des commandes ET des magasins (le serveur re-vérifie à la création).
+  const zonesChoisies = useMemo(() => selectedMagasins.map((mg) => mg.label), [selectedMagasins]);
+  const { data: verif, isFetching: verifCmdEnCours } = useQuery({
+    queryKey: ["verif-commandes", commandes.join("|"), zonesChoisies.join("|")],
+    queryFn: () => api.commandes.verifier(commandes, zonesChoisies),
+    enabled: commandes.length > 0 && zonesChoisies.length > 0,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const conflits = verif?.conflits ?? [];
+  const clesEnConflit = useMemo(() => new Set(conflits.map((c) => cleCmd(c.numCmd))), [conflits]);
+
+  function ajouterCommande() {
+    const r = ajouterCmd(commandes, saisieCmd);
+    if (!r.ok) {
+      setErreurCmd(r.erreur);
+      return;
+    }
+    setCommandes(r.liste);
+    setSaisieCmd("");
+    setErreurCmd("");
+  }
+
   const hasMixedSites = useMemo(
     () => new Set(selectedMagasins.map((m) => m.site)).size > 1,
     [selectedMagasins],
@@ -95,9 +124,9 @@ export default function NouvelleDemandePage() {
 
   const m = useMutation({
     mutationFn: (payload: CreateCommandeInput) => api.commandes.create(payload),
-    onSuccess: (res) => {
+    onSuccess: (res, variables) => {
       toast.success(
-        `Commande créée — ${res.expeditions.length} expédition${res.expeditions.length > 1 ? "s" : ""}`,
+        `Demande créée — ${res.expeditions.length} expédition${res.expeditions.length > 1 ? "s" : ""}`,
       );
       qc.invalidateQueries({ queryKey: ["expeditions"] });
       if (client.trim()) {
@@ -110,8 +139,10 @@ export default function NouvelleDemandePage() {
           localStorage.setItem(CLIENT_HISTORY_KEY, JSON.stringify(next));
         } catch {}
       }
-      setCreatedCodes(res);
-      setNumCmdNav("");
+      setCreated({ res, commandes: variables.numCmdNav.split(" / ") });
+      setCommandes([]);
+      setSaisieCmd("");
+      setErreurCmd("");
       setClient("");
       setSelectedMagIds(new Set());
       setUrgent(false); // l'urgence ne se reporte jamais sur la commande suivante
@@ -135,8 +166,25 @@ export default function NouvelleDemandePage() {
       toast.error("Session expirée");
       return;
     }
-    if (!numCmdNav.trim()) {
-      toast.error("N° de commande NAV obligatoire.");
+    // Un numéro tapé mais pas encore ajouté : on l'ajoute pour ne rien perdre
+    let liste = commandes;
+    if (saisieCmd.trim()) {
+      const r = ajouterCmd(commandes, saisieCmd);
+      if (!r.ok) {
+        setErreurCmd(r.erreur);
+        toast.error(r.erreur);
+        return;
+      }
+      liste = r.liste;
+      setCommandes(liste);
+      setSaisieCmd("");
+    }
+    if (liste.length === 0) {
+      toast.error("Ajoute au moins un N° de commande NAV.");
+      return;
+    }
+    if (conflits.length > 0) {
+      toast.error("Une commande est déjà programmée dans un de ces magasins : retire-la ou change de magasin.");
       return;
     }
     if (selectedMagasins.length === 0) {
@@ -164,7 +212,7 @@ export default function NouvelleDemandePage() {
     }
 
     const payload: CreateCommandeInput = {
-      numCmdNav: numCmdNav.trim(),
+      numCmdNav: liste.join(" / "),
       nomClient: client.trim() || undefined,
       site: derivedSite,
       commercialEmail: user.email,
@@ -194,7 +242,7 @@ export default function NouvelleDemandePage() {
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900">Nouvelle demande</h1>
             <p className="text-xs text-slate-500">
-              Crée une commande et coche les magasins de livraison
+              Crée une demande (une ou plusieurs commandes) et coche les magasins de livraison
             </p>
           </div>
         </div>
@@ -263,21 +311,94 @@ export default function NouvelleDemandePage() {
           <div className="card p-4 space-y-4">
             <div>
               <label htmlFor="numCmdNav" className="label">
-                N° de commande NAV <span className="text-red-500">*</span>
+                Commandes à livrer (N° NAV) <span className="text-red-500">*</span>
               </label>
-              <div className="relative">
-                <Hash className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                <input
-                  id="numCmdNav"
-                  type="text"
-                  value={numCmdNav}
-                  onChange={(e) => setNumCmdNav(e.target.value.toUpperCase())}
-                  placeholder="CV-MC2502353"
-                  autoComplete="off"
-                  className="input pl-9 font-mono uppercase"
-                />
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <Hash className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                  <input
+                    id="numCmdNav"
+                    type="text"
+                    value={saisieCmd}
+                    onChange={(e) => {
+                      setSaisieCmd(e.target.value.toUpperCase());
+                      if (erreurCmd) setErreurCmd("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        ajouterCommande();
+                      }
+                    }}
+                    placeholder="CV-MC2502353"
+                    autoComplete="off"
+                    className={cn("input pl-9 font-mono uppercase", erreurCmd && "border-red-400")}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={ajouterCommande}
+                  className="btn-outline gap-1.5 shrink-0"
+                  disabled={!saisieCmd.trim()}
+                >
+                  <Plus className="h-4 w-4" />
+                  Ajouter
+                </button>
               </div>
-              <p className="text-xs text-slate-500 mt-1">Tel qu'il apparaît dans NAV.</p>
+              {erreurCmd ? (
+                <p className="text-xs text-red-600 mt-1">{erreurCmd}</p>
+              ) : (
+                <p className="text-xs text-slate-500 mt-1">
+                  Tel qu'il apparaît dans NAV. Plusieurs commandes pour le même client : ajoute-les une à une (ou colle-les
+                  séparées par « / »). À chaque étape, le magasin, le poste de garde et le chauffeur choisiront celles qui sont
+                  concernées.
+                </p>
+              )}
+
+              {commandes.length > 0 && (
+                <ul className="mt-2.5 flex flex-wrap gap-2" aria-label="Commandes de la demande">
+                  {commandes.map((c) => {
+                    const enConflit = clesEnConflit.has(cleCmd(c));
+                    return (
+                      <li
+                        key={c}
+                        className={cn(
+                          "inline-flex items-center gap-1.5 rounded-full border py-1 pl-3 pr-1.5 font-mono text-sm",
+                          enConflit ? "border-red-300 bg-red-50 text-red-800" : "border-slate-300 bg-slate-50 text-slate-800",
+                        )}
+                      >
+                        {c}
+                        <button
+                          type="button"
+                          onClick={() => setCommandes((l) => l.filter((x) => x !== c))}
+                          className="rounded-full p-0.5 text-slate-400 hover:bg-slate-200 hover:text-slate-700"
+                          aria-label={`Retirer ${c}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {conflits.length > 0 && (
+                <div role="alert" className="mt-3 flex gap-2 items-start rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <div className="space-y-1">
+                    <div className="font-semibold">Déjà programmée — impossible de la saisir deux fois</div>
+                    <ul className="space-y-0.5">
+                      {conflits.map((c) => (
+                        <li key={c.expId + c.numCmd}>
+                          <span className="font-mono font-semibold">{c.numCmd}</span>{" "}
+                          {libelleConflit(c)}
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="text-xs text-red-800">Retire cette commande, ou coche un autre magasin.</div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div>
@@ -309,7 +430,7 @@ export default function NouvelleDemandePage() {
               <div>
                 <div className="label !mb-0">Magasins de livraison <span className="text-red-500">*</span></div>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Coche tous les magasins concernés. Une coche = une expédition avec son code PIN propre.
+                  Coche tous les magasins concernés. Une coche = une expédition ; toutes les commandes de la liste y sont rattachées.
                 </p>
               </div>
               <span className="text-xs font-semibold text-slate-600">
@@ -347,22 +468,20 @@ export default function NouvelleDemandePage() {
             <button
               type="submit"
               className="btn-primary gap-2"
-              disabled={m.isPending || selectedMagIds.size === 0}
+              disabled={m.isPending || selectedMagIds.size === 0 || conflits.length > 0 || verifCmdEnCours}
             >
               <ShoppingBag className="h-4 w-4" />
               {m.isPending
                 ? "Création…"
                 : selectedMagIds.size === 0
                 ? "Coche au moins un magasin"
-                : `Créer la commande (${selectedMagIds.size} expé${selectedMagIds.size > 1 ? "s" : ""})`}
+                : `Créer la demande (${commandes.length || (saisieCmd.trim() ? 1 : 0)} commande${commandes.length > 1 ? "s" : ""} · ${selectedMagIds.size} expé${selectedMagIds.size > 1 ? "s" : ""})`}
             </button>
           </div>
         </form>
       </div>
 
-      {createdCodes && (
-        <CodesRetraitModal result={createdCodes} onClose={() => setCreatedCodes(null)} />
-      )}
+      {created && <DemandeCreeeModal result={created.res} commandes={created.commandes} onClose={() => setCreated(null)} />}
     </div>
   );
 }
@@ -649,39 +768,36 @@ function ClientAutocomplete({
   );
 }
 
-function CodesRetraitModal({
+function libelleConflit(c: { zone: string; client: string; commercial: string; creeLe: string }): string {
+  const details = [
+    c.client ? `client ${c.client}` : "",
+    c.commercial ? `demande de ${c.commercial}` : "",
+    c.creeLe ? `du ${formatDateLisible(c.creeLe)}` : "",
+  ].filter(Boolean);
+  return `est déjà prévue pour ${c.zone}${details.length ? ` (${details.join(", ")})` : ""}`;
+}
+
+function DemandeCreeeModal({
   result,
+  commandes,
   onClose,
 }: {
   result: CreateCommandeResult;
+  commandes: string[];
   onClose: () => void;
 }) {
-  const toast = useToast();
-  const [copied, setCopied] = useState<string | null>(null);
-
-  function copy(text: string, id: string) {
-    navigator.clipboard.writeText(text).then(
-      () => {
-        setCopied(id);
-        toast.success("Code copié");
-        setTimeout(() => setCopied(null), 2000);
-      },
-      () => toast.error("Copie impossible"),
-    );
-  }
-
   const isInterne = result.expeditions.some((e) => e.modeLivraison === "interne");
 
   return (
     <Modal
       open
       onClose={onClose}
-      title="Codes de retrait générés"
-      description="Tu pourras les retrouver via le bouton « Code » sur la file des commandes."
+      title="Demande créée"
+      description="Tu la retrouves à tout moment dans la file des commandes."
       size="lg"
       footer={
         <button type="button" onClick={onClose} className="btn-primary">
-          J'ai noté les codes
+          OK
         </button>
       }
     >
@@ -693,41 +809,33 @@ function CodesRetraitModal({
             suivre l'avancée dans <strong>Flotte interne → Planifiées</strong>.
           </div>
         ) : (
-          <div className="rounded-lg bg-amber-50 border border-amber-200 p-3 text-sm text-amber-900">
-            Ces codes PIN doivent être remis au client quand il vient les récupérer. Tu pourras
-            les revoir plus tard dans la file via le bouton « Code ».
+          <div className="rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-sm text-emerald-900">
+            Les magasins sont prévenus. Quand le client arrive au poste de garde, le chargement démarre
+            après la photo de sa plaque au magasin.
           </div>
         )}
+        <div>
+          <div className="text-xs text-slate-500 mb-1">
+            {commandes.length > 1 ? `${commandes.length} commandes` : "Commande"}
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {commandes.map((c) => (
+              <span key={c} className="rounded-full border border-slate-300 bg-slate-50 px-2.5 py-0.5 font-mono text-sm">
+                {c}
+              </span>
+            ))}
+          </div>
+        </div>
         <div className="space-y-2">
           {result.expeditions.map((exp) => (
-            <div
-              key={exp.id}
-              className="rounded-lg border border-slate-200 p-3 flex items-center justify-between gap-3"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="text-xs text-slate-500">{exp.magasinLabel || exp.zone}</div>
-                <div className="font-mono text-sm font-medium text-slate-900 truncate">
-                  Expé {exp.numExpedition}
+            <div key={exp.id} className="rounded-lg border border-slate-200 p-3">
+              <div className="text-sm font-medium text-slate-900">{exp.magasinLabel || exp.zone}</div>
+              {exp.dateLivraisonPrevue && (
+                <div className="text-xs text-brand-700 mt-1 inline-flex items-center gap-1">
+                  <CalendarClock className="h-3 w-3" />
+                  Prévue : <strong>{formatDateLisible(exp.dateLivraisonPrevue)}</strong>
                 </div>
-                {exp.dateLivraisonPrevue && (
-                  <div className="text-xs text-brand-700 mt-1 inline-flex items-center gap-1">
-                    <CalendarClock className="h-3 w-3" />
-                    Prévue : <strong>{formatDateLisible(exp.dateLivraisonPrevue)}</strong>
-                  </div>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => copy(exp.codeRetrait, exp.id)}
-                className="flex items-center gap-2 px-3 py-2 rounded-lg bg-brand-900 text-white font-mono font-bold tracking-[0.3em] text-lg hover:bg-brand-700"
-              >
-                <span>{exp.codeRetrait}</span>
-                {copied === exp.id ? (
-                  <CheckCircle2 className="h-4 w-4" />
-                ) : (
-                  <Copy className="h-4 w-4 opacity-70" />
-                )}
-              </button>
+              )}
             </div>
           ))}
         </div>

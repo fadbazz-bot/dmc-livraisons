@@ -280,6 +280,7 @@ export interface ExpeditionInput {
 }
 
 export interface CreateCommandeInput {
+  /** Un ou plusieurs N° de commande, séparés par « / » */
   numCmdNav: string;
   nomClient?: string;
   site: string;
@@ -302,7 +303,6 @@ export interface CreateCommandeResult {
     magasinLabel: string;
     magasinEmail: string;
     magasinNom: string;
-    codeRetrait: string;
     modeLivraison?: ModeLivraison;
     dateLivraisonPrevue?: string | null;
     urgent?: boolean;

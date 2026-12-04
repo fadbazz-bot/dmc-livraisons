@@ -44,7 +44,7 @@ const CONFIG = {
   PHOTOS_CHARGEMENT_MAX:    15,
   // ── Arrivée du client au magasin (remplace le code PIN) ──
   // Preuve = photo de la plaque (véhicule) ou "client à pied" (sans véhicule enregistré à l'entrée).
-  CODE_RETRAIT_ACTIF:       true, // période de transition : le code reste accepté. Passer à false pour le supprimer.
+  CODE_RETRAIT_ACTIF:       false, // le code de retrait n'est plus utilisé (preuve = photo de la plaque ou client à pied).
   DELAI_MIN_TRAJET_MIN:     2,    // validation "au magasin" plus rapide que ça après l'entrée = alerte (hors client à pied)
   // ── Non-conformités ──
   NC_DELAI_JUSTIF_H:        24,   // délai laissé au responsable pour expliquer une non-conformité
@@ -235,6 +235,7 @@ function handleRequest(e) {
       // Commandes
       "getCommandes":           () => getCommandes(params),
       "createCommande":         () => createCommande(params),
+      "verifierCommandes":      () => verifierCommandes(params),
       // Expéditions
       "getExpeditions":         () => { try { ncBalayageThrottle_(); } catch (eNc) { console.error("NC : " + eNc.message); } return getExpeditions(params); },
       "getExpedition":          () => getExpedition(params),
@@ -1076,14 +1077,108 @@ function genCodeRetrait() {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
+// ─── PLUSIEURS COMMANDES PAR DEMANDE + ANTI-DOUBLON ───────────────────────────
+// Une demande peut regrouper plusieurs N° de commande (CV-MC…) pour un même client
+// et les mêmes magasins. Elles sont stockées « A / B / C » (COMMANDES.NumCmdNav et
+// EXPEDITIONS.NumCmdNavLocal). Un même N° ne peut pas être programmé deux fois à
+// livrer dans le même magasin tant que l'expédition précédente n'est pas annulée
+// ou n'a pas échoué (mission « non livré »).
+
+const CMD_MAX_PAR_DEMANDE = 30;
+
+/** Clé de comparaison d'un N° de commande : majuscules, lettres et chiffres seulement (CV-MC123 = CVMC123). */
+function cmdCle_(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+
+/**
+ * Normalise une saisie (texte « A / B » ou tableau) → { nums, doublons, invalides }.
+ * nums : N° propres (majuscules, sans espace), sans répétition ; doublons : N° saisis plusieurs fois.
+ */
+function cmdNormaliser_(saisie) {
+  const brut = Array.isArray(saisie) ? saisie : String(saisie || "").split(/[\/,;\n]/);
+  const vus = {}, nums = [], doublons = [], invalides = [];
+  brut.forEach(function(x) {
+    const n = String(x || "").toUpperCase().replace(/\s+/g, "");
+    if (!n) return;
+    const k = cmdCle_(n);
+    if (k.length < 4 || n.length > 40) { invalides.push(n); return; }
+    if (vus[k]) { if (doublons.indexOf(n) === -1) doublons.push(n); return; }
+    vus[k] = true; nums.push(n);
+  });
+  return { nums: nums, doublons: doublons, invalides: invalides };
+}
+
+/**
+ * Pure : cherche, parmi les expéditions existantes, celles qui portent déjà un des N° demandés dans un des magasins demandés.
+ * exemptes : { expId: true } pour les expéditions à ignorer (livraison échouée).
+ */
+function cmdConflits_(nums, zones, exps, cmds, exemptes) {
+  const demandes = {}; nums.forEach(function(n) { demandes[cmdCle_(n)] = n; });
+  const zs = {}; (zones || []).forEach(function(z) { zs[String(z || "").trim().toLowerCase()] = true; });
+  const conflits = [];
+  (exps || []).forEach(function(e) {
+    if (!e.ID) return;
+    const st = String(e.STATUT || "").toLowerCase();
+    if (st === "annulee" || st === "annule" || st === "supprimee") return;
+    if (exemptes && exemptes[e.ID]) return;
+    if (!zs[String(e.ZONE || "").trim().toLowerCase()]) return;
+    const cmd = cmds[e.CMD_ID] || {};
+    splitNumCmdNav(e.NUM_CMD_NAV_LOCAL || cmd.NUM_CMD_NAV || "").forEach(function(n) {
+      const k = cmdCle_(n);
+      if (!demandes[k]) return;
+      conflits.push({
+        numCmd: demandes[k], expId: e.ID, zone: e.ZONE || "", statut: e.STATUT || "",
+        client: cmd.NOM_CLIENT || "", commercial: e.NOM_ACTEUR_COMMERCIAL || "",
+        creeLe: String(e.CREATED_AT || e.T0 || "").slice(0, 10),
+      });
+    });
+  });
+  return conflits;
+}
+
+/** Conflits réels sur la plateforme (lit les feuilles). */
+function cmdConflitsActifs_(nums, zones) {
+  if (!nums.length || !zones.length) return [];
+  const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP);
+  const cmds = {}; sheetToObjects(getSheet("COMMANDES"), COL_CMD).forEach(function(c) { cmds[c.ID] = c; });
+  const exemptes = {};
+  try {
+    const sm = misSheet_();
+    if (sm.getLastRow() > 1) sheetToObjects(sm, COL_MIS).forEach(function(m) { if (m.STATUT === "echec") exemptes[m.EXP_ID] = true; });
+  } catch (e) { /* feuille missions absente : aucune exemption */ }
+  return cmdConflits_(nums, zones, exps, cmds, exemptes);
+}
+
+function cmdMessageConflits_(conflits) {
+  const lignes = conflits.slice(0, 5).map(function(c) {
+    const etat = (c.statut === "sortie" || c.statut === "retard_a_justifier") ? "déjà sortie du site" : "déjà en cours";
+    return c.numCmd + " est déjà programmée pour " + (c.zone || "ce magasin") + " (" + etat +
+      (c.client ? ", client " + c.client : "") + (c.commercial ? ", demande de " + c.commercial : "") + (c.creeLe ? " du " + c.creeLe : "") + ")";
+  });
+  return "Commande déjà programmée : " + lignes.join(" ; ") + (conflits.length > 5 ? " (+" + (conflits.length - 5) + " autre(s))" : "") +
+    ". Une même commande ne peut pas être livrée deux fois dans le même magasin.";
+}
+
+/** Contrôle en direct (avant création) : { ok, conflits, doublons, invalides }. */
+function verifierCommandes(params) {
+  const zones = (Array.isArray(params.zones) ? params.zones : String(params.zones || "").split("|")).map(String).filter(Boolean);
+  const n = cmdNormaliser_(params.numCmds);
+  return { ok: true, nums: n.nums, doublons: n.doublons, invalides: n.invalides, conflits: cmdConflitsActifs_(n.nums, zones) };
+}
+
 function createCommande(params) {
-  const { numCmdNav, nomClient, site, commercialEmail, expeditions, modeLivraison } = params;
+  const { nomClient, site, commercialEmail, expeditions, modeLivraison } = params;
   // expeditions = [{zone, magasinId, magasinLabel, magasinEmail, magasinNom}, ...]
   // modeLivraison (v3 flotte) = "interne" | "externe" (défaut : "externe" pour compat)
   if (!expeditions || !expeditions.length) throw new Error("Au moins une expédition requise");
   if (!commercialEmail) throw new Error("Email commercial requis");
-  if (!numCmdNav) throw new Error("N° Commande NAV obligatoire");
   if (!site) throw new Error("Site obligatoire");
+  // Plusieurs N° de commande possibles (« A / B / C » ou tableau) — normalisés, sans répétition
+  const saisieCmd = cmdNormaliser_(params.numCmdNav);
+  if (saisieCmd.invalides.length) throw new Error("N° de commande invalide : " + saisieCmd.invalides.join(", "));
+  if (saisieCmd.doublons.length) throw new Error("N° de commande saisi plusieurs fois : " + saisieCmd.doublons.join(", "));
+  if (!saisieCmd.nums.length) throw new Error("N° Commande NAV obligatoire");
+  if (saisieCmd.nums.length > CMD_MAX_PAR_DEMANDE) throw new Error("Maximum " + CMD_MAX_PAR_DEMANDE + " commandes par demande");
+  const numCmdNav = saisieCmd.nums.join(" / ");
 
   const mode = (modeLivraison === "interne") ? "interne" : "externe";
   // Urgence jour même : réservée à la flotte DMC (mode interne)
@@ -1098,10 +1193,16 @@ function createCommande(params) {
   const shExp = getSheet("EXPEDITIONS");
   const t0 = now();
   const cmdId = genId();
+  const createdExps = [];
+
+  // Verrou : le contrôle anti-doublon et l'écriture doivent être indivisibles (deux commerciaux en même temps)
+  const lockCmd = LockService.getScriptLock(); lockCmd.waitLock(20000);
+  try {
+  const conflits = cmdConflitsActifs_(saisieCmd.nums, expeditions.map(function(x) { return x.zone; }));
+  if (conflits.length) throw new Error(cmdMessageConflits_(conflits));
 
   shCmd.appendRow([cmdId, numCmdNav || "", site || "", commercialEmail, t0, "", "en_attente", t0, nomClient || ""]);
 
-  const createdExps = [];
   expeditions.forEach(exp => {
     const expId = genId();
     const codeRetrait = genCodeRetrait();
@@ -1151,6 +1252,7 @@ function createCommande(params) {
       ]);
     }
   });
+  } finally { lockCmd.releaseLock(); }
 
   notifyT0(cmdId, numCmdNav, nomClient, site, commercialEmail, params.commercialNom, createdExps);
   if (urgent) notifierUrgence_(numCmdNav, nomClient, site, params.commercialNom || commercialEmail, createdExps);
@@ -3727,27 +3829,7 @@ function jalonSaisieCode(params) {
   let reliquat = null;
   const cmds = getCmdsCache();
   const cmd = cmds[exp.CMD_ID] || {};
-  const listeComplete = splitNumCmdNav(exp.NUM_CMD_NAV_LOCAL || cmd.NUM_CMD_NAV || "");
-
-  if (Array.isArray(commandesChargees) && commandesChargees.length > 0 && listeComplete.length > 1) {
-    const chargeesNorm = commandesChargees.map(s => String(s).trim());
-    const chargeesSet = new Set(chargeesNorm.map(s => s.toUpperCase()));
-    const restantes = listeComplete.filter(n => !chargeesSet.has(n.toUpperCase()));
-
-    // On ne scinde que si c'est un VRAI partiel (au moins une commande reste
-    // dehors) — si tout est sélectionné, comportement normal, pas de reliquat.
-    if (restantes.length > 0 && chargeesNorm.length > 0) {
-      // Cette expédition continue avec SEULEMENT les commandes chargées
-      updateExpCol(expId, COL_EXP.NUM_CMD_NAV_LOCAL, chargeesNorm.join(" / "));
-
-      reliquat = createReliquatExpedition(exp, cmd, restantes, ts);
-      addEvenement(
-        expId, "CHARGEMENT_PARTIEL", acteurEmail, acteurNom, ts,
-        `Chargement partiel : ${chargeesNorm.length}/${listeComplete.length} commandes emportées. ` +
-        `Reliquat créé (${restantes.length} commande(s)) : ${reliquat.numCmdNav}, nouveau code ${reliquat.codeRetrait}.`
-      );
-    }
-  }
+  reliquat = scinderChargement_(exp, cmd, commandesChargees, ts, acteurEmail, acteurNom, "magasin");
 
   // Dans le flux v3, T_CHARGEMENT_FINI marque le moment où le chargement est ENCLENCHÉ (pas terminé).
   // On le garde sur cette colonne pour ne pas casser le schéma de données et pour permettre
@@ -3774,6 +3856,32 @@ function jalonSaisieCode(params) {
   if (reliquat) notifyReliquatCree(exp, cmd, reliquat, acteurNom, ts);
 
   return { ok: true, tSaisieCode: ts, reliquat: reliquat, preuve: preuve, plaqueConforme: plaqueConforme };
+}
+
+/**
+ * Choix des commandes à une étape de validation (magasin, poste de garde).
+ * commandesChargees absent → rien à faire (anciens écrans). Sinon : doit contenir au moins un N° de CETTE expédition ;
+ * les autres sont retirées et passent dans un reliquat (nouvelle expédition en attente, même magasin).
+ * Retourne le reliquat créé ou null. Met à jour exp.NUM_CMD_NAV_LOCAL en mémoire.
+ */
+function scinderChargement_(exp, cmd, commandesChargees, ts, acteurEmail, acteurNom, etape) {
+  if (!Array.isArray(commandesChargees)) return null;
+  const liste = splitNumCmdNav(exp.NUM_CMD_NAV_LOCAL || cmd.NUM_CMD_NAV || "");
+  if (liste.length < 2) return null;
+  const choisies = {}; commandesChargees.forEach(function(x) { choisies[cmdCle_(x)] = true; });
+  const inconnues = commandesChargees.filter(function(x) { return !liste.some(function(n) { return cmdCle_(n) === cmdCle_(x); }); });
+  if (inconnues.length) throw new Error("Commande inconnue pour cette livraison : " + inconnues.join(", "));
+  const gardees = liste.filter(function(n) { return choisies[cmdCle_(n)]; });
+  if (!gardees.length) throw new Error("Sélectionne au moins une commande chargée sur ce véhicule.");
+  const restantes = liste.filter(function(n) { return !choisies[cmdCle_(n)]; });
+  if (!restantes.length) return null;
+  updateExpCol(exp.ID, COL_EXP.NUM_CMD_NAV_LOCAL, gardees.join(" / "));
+  exp.NUM_CMD_NAV_LOCAL = gardees.join(" / ");
+  const reliquat = createReliquatExpedition(exp, cmd, restantes, ts);
+  addEvenement(exp.ID, "CHARGEMENT_PARTIEL", acteurEmail, acteurNom, ts,
+    "Chargement partiel (" + (etape || "validation") + ") : " + gardees.length + "/" + liste.length + " commandes emportées (" + gardees.join(", ") + "). " +
+    "Reliquat créé (" + restantes.length + " commande(s)) : " + reliquat.numCmdNav + ".");
+  return reliquat;
 }
 
 /**
@@ -3829,7 +3937,7 @@ function createReliquatExpedition(expOrigine, cmd, commandesRestantes, ts) {
  * Accepte le statut "en_chargement" (v3) ET "pret_sortie" (v2 rétrocompat).
  */
 function jalonSortieSite(params) {
-  const { expId, acteurEmail, acteurNom, photosVehiculeUrls, derogationMotif } = params;
+  const { expId, acteurEmail, acteurNom, photosVehiculeUrls, derogationMotif, commandesChargees } = params;
   if (!expId || !acteurEmail) throw new Error("expId et acteurEmail requis");
 
   const sh = getSheet("EXPEDITIONS");
@@ -3869,13 +3977,17 @@ function jalonSortieSite(params) {
   }
 
   const ts = now();
+  // Plusieurs commandes sur le véhicule : le garde coche celles qu'il voit partir ; les autres passent dans un reliquat
+  const cmdSortie = getCmdsCache()[exp.CMD_ID] || {};
+  const reliquat = scinderChargement_(exp, cmdSortie, commandesChargees, ts, acteurEmail, acteurNom, "poste de garde");
   const duree = dureeMin(debutService_(exp), ts); // depuis l'entrée du client sur place
   const enRetard = duree !== null && duree > CONFIG.DELAI_MAX_MIN;
 
   updateExpCol(expId, COL_EXP.T_SORTIE_SITE, ts);
   updateExpCol(expId, COL_EXP.STATUT, enRetard ? "retard_a_justifier" : "sortie");
   updateExpCol(expId, COL_EXP.NOM_ACTEUR_GARDE, acteurNom || acteurEmail);
-  addEvenement(expId, "SORTIE_SITE", acteurEmail, acteurNom, ts, `Sortie site — ${photos.length} photo(s) véhicule`);
+  const nbCmdSortie = splitNumCmdNav(exp.NUM_CMD_NAV_LOCAL || cmdSortie.NUM_CMD_NAV || "");
+  addEvenement(expId, "SORTIE_SITE", acteurEmail, acteurNom, ts, `Sortie site — ${photos.length} photo(s) véhicule` + (nbCmdSortie.length > 1 ? ` — commandes : ${nbCmdSortie.join(", ")}` : ""));
 
   // Stocker chaque photo véhicule dans MEDIAS (type="vehicule_charge")
   photos.forEach(function(dataUrl) {
@@ -3900,9 +4012,10 @@ function jalonSortieSite(params) {
   coloriserLigneExp(expId, enRetard);
   if (enRetard) ncOuvrir_("RETARD", exp, "Livraison en " + duree + " min depuis l'entrée du client (seuil " + CONFIG.DELAI_MAX_MIN + " min)", { parEmail: acteurEmail, silencieux: true });
   notifySortieSite(exp, acteurNom, ts, duree, enRetard);
+  if (reliquat) { try { notifyReliquatCree(exp, cmdSortie, reliquat, acteurNom, ts); } catch (errRel) { console.error("notif reliquat : " + errRel.message); } }
   if (!enRetard) checkCommandeComplete(exp.CMD_ID);
 
-  return { ok: true, tSortieSite: ts, dureeMin: duree, enRetard, nbPhotos: photos.length };
+  return { ok: true, tSortieSite: ts, dureeMin: duree, enRetard, nbPhotos: photos.length, reliquat: reliquat };
 }
 
 /**
@@ -6399,6 +6512,21 @@ function chauffeurJalon(params) {
       if (!Array.isArray(params.photos) || !params.photos.length) throw new Error("Une photo est obligatoire (porte fermée, adresse introuvable…)");
     }
 
+    // Plusieurs commandes dans la livraison : le chauffeur coche celles réellement livrées
+    let livrees = [], nonLivrees = [];
+    if (act === "livre" && Array.isArray(params.commandesLivrees)) {
+      const liste = splitNumCmdNav(e.NUM_CMD_NAV_LOCAL || cmd.NUM_CMD_NAV || "");
+      if (liste.length > 1) {
+        const choisies = {}; params.commandesLivrees.forEach(function(x) { choisies[cmdCle_(x)] = true; });
+        const inconnues = params.commandesLivrees.filter(function(x) { return !liste.some(function(n) { return cmdCle_(n) === cmdCle_(x); }); });
+        if (inconnues.length) throw new Error("Commande inconnue pour cette livraison : " + inconnues.join(", "));
+        livrees = liste.filter(function(n) { return choisies[cmdCle_(n)]; });
+        nonLivrees = liste.filter(function(n) { return !choisies[cmdCle_(n)]; });
+        if (!livrees.length) throw new Error("Cochez au moins une commande livrée (sinon déclarez « Livraison impossible »).");
+        if (nonLivrees.length && String(params.motifPartiel || "").trim().length < 5) throw new Error("Indiquez pourquoi " + nonLivrees.join(", ") + " n'a pas été livrée.");
+      }
+    }
+
     // Photos / signature sur Drive (hors verrou : la création du dossier prend elle-même un verrou)
     let nbPhotos = 0, sigId = "", nbBl = 0;
     if (act === "livre" || act === "echec") {
@@ -6443,7 +6571,7 @@ function chauffeurJalon(params) {
         set(COL_MIS.SIGNATURE_ID, sigId);
         set(COL_MIS.NB_PHOTOS, nbPhotos);
         set(COL_MIS.COMMENTAIRE, [horsZone ? "Hors zone : " + String(params.horsZoneMotif || "") : "", String(params.commentaire || "")].filter(Boolean).join(" — ").substring(0, 300));
-        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", nbBl ? "" : "SANS_BL", reserveTxt ? "RESERVE" : ""].filter(Boolean).join(","));
+        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", nbBl ? "" : "SANS_BL", reserveTxt ? "RESERVE" : "", nonLivrees.length ? "PARTIEL" : ""].filter(Boolean).join(","));
         if (reserveTxt) set(COL_MIS.RESERVES, reserveTxt);
       } else if (act === "echec") {
         set(COL_MIS.STATUT, "echec");
@@ -6461,10 +6589,19 @@ function chauffeurJalon(params) {
       lieu + (dist !== null ? " — à " + dist + " m du client" : "") + (horsZone ? " — HORS ZONE : " + String(params.horsZoneMotif || "") : "") +
       (pointAConfirmer ? " — adresse du client à confirmer" : "") +
       (act === "recupere" && Array.isArray(params.bonsScannes) && params.bonsScannes.indexOf(expId) !== -1 ? " — bon de livraison scanné (commande vérifiée)" : "") + (act === "echec" ? " — " + String(params.motif) : "") +
-      (act === "livre" ? " — " + nbPhotos + " photo(s) de marchandise" + (nbBl ? ", " + nbBl + " photo(s) du BL signé" : "") + (sigId ? ", signée" + (params.signataire ? " par " + params.signataire : "") : ", sans signature") : ""));
+      (act === "livre" ? " — " + nbPhotos + " photo(s) de marchandise" + (nbBl ? ", " + nbBl + " photo(s) du BL signé" : "") + (sigId ? ", signée" + (params.signataire ? " par " + params.signataire : "") : ", sans signature") : "") +
+      (act === "livre" && livrees.length ? " — commandes livrées : " + livrees.join(", ") : "") +
+      (nonLivrees.length ? " — NON LIVRÉES : " + nonLivrees.join(", ") + " (" + String(params.motifPartiel || "").trim() + ")" : ""));
+    if (nonLivrees.length) {
+      // L'expédition ne garde que ce qui a été livré : les commandes rapportées peuvent être reprogrammées par le commercial
+      updateExpCol(expId, COL_EXP.NUM_CMD_NAV_LOCAL, livrees.join(" / "));
+      addEvenement(expId, "LIVRAISON_PARTIELLE", u.EMAIL, ch.NOM, tIso, "Livrées : " + livrees.join(", ") + " — non livrées (à reprogrammer) : " + nonLivrees.join(", ") + " — " + String(params.motifPartiel || "").trim());
+      alerteFlotte_("part_" + expId, "LIVRAISON_PARTIELLE", "Livraison partielle — " + (cmd0(e, cmds).NOM_CLIENT || ""),
+        ch.NOM + " n'a pas livré : " + nonLivrees.join(", ") + ". Motif : " + String(params.motifPartiel || "").trim() + ". À reprogrammer par le commercial.", { chauffeurId: ch.ID, expId: expId, ttl: 21600 });
+    }
     try {
       if (act === "recupere") updateSuiviLivraison({ expId: expId, etat: "recupere" });
-      if (act === "livre") updateSuiviLivraison({ expId: expId, etat: "livre", dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
+      if (act === "livre") updateSuiviLivraison({ expId: expId, etat: nonLivrees.length ? "partiel" : "livre", dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
       if (act === "echec") updateSuiviLivraison({ expId: expId, etat: "non_livre", raisonNonLivre: String(params.motif).trim() });
     } catch (err) { console.error("suivi flotte : " + err.message); }
     if (act === "recupere") { try { lienSuiviCreer_(expId, ch.ID); } catch (err) { console.error("lien suivi : " + err.message); } }
@@ -6729,7 +6866,7 @@ function destinatairesFlotte_() {
 
 const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
   VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
-  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣", ATELIER: "🔧", RETOUR: "↩️" };
+  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣", ATELIER: "🔧", RETOUR: "↩️", LIVRAISON_PARTIELLE: "📦" };
 
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {

@@ -15,7 +15,7 @@ interface Props {
 }
 
 /**
- * Modal qui charge les données nécessaires au bon (code + photos) puis :
+ * Modal qui charge les données nécessaires au bon (photos) puis :
  *  - Affiche un aperçu A4 mis à l'échelle
  *  - Bouton Imprimer (fenêtre print du navigateur — propose aussi "Enregistrer en PDF")
  *  - Bouton Télécharger PDF (html2pdf.js → vrai PDF)
@@ -31,34 +31,24 @@ export function BonLivraisonModal({ exp, open, onClose }: Props) {
   const captureRef = useRef<HTMLDivElement>(null);
   const [downloading, setDownloading] = useState(false);
 
-  // Charger le code + les photos en parallèle
-  const codeQ = useMutation({
-    mutationFn: () => {
-      if (!user) throw new Error("Session expirée");
-      return api.expeditions.getCodeRetrait(exp.id, user.email);
-    },
-  });
-
+  // Charger les photos (permis, plaque)
   const mediasQ = useMutation({
     mutationFn: () => api.medias.list(exp.id),
   });
 
   useEffect(() => {
     if (open) {
-      codeQ.reset();
       mediasQ.reset();
-      codeQ.mutate();
       mediasQ.mutate();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const isLoading = codeQ.isPending || mediasQ.isPending;
-  const error = (codeQ.error || mediasQ.error) as Error | null;
-  const code = codeQ.data?.codeRetrait || "";
+  const isLoading = mediasQ.isPending;
+  const error = mediasQ.error as Error | null;
   const photoPermis = mediasQ.data?.find((m) => m.type === "permis")?.dataUrl ?? null;
   const photoPlaque = mediasQ.data?.find((m) => m.type === "plaque")?.dataUrl ?? null;
-  const ready = !isLoading && !error && !!code;
+  const ready = !isLoading && !error && !!mediasQ.data;
 
   function handlePrint() {
     if (!captureRef.current) {
@@ -163,7 +153,7 @@ export function BonLivraisonModal({ exp, open, onClose }: Props) {
         {isLoading ? (
           <div className="flex flex-col items-center justify-center py-10 gap-2">
             <div className="h-6 w-6 rounded-full border-2 border-slate-300 border-t-brand-900 animate-spin" />
-            <p className="text-sm text-slate-500">Préparation du bon (code + photos)…</p>
+            <p className="text-sm text-slate-500">Préparation du bon…</p>
           </div>
         ) : error ? (
           <div className="flex gap-2 items-start p-3 rounded-lg bg-red-50 border border-red-200">
@@ -176,7 +166,6 @@ export function BonLivraisonModal({ exp, open, onClose }: Props) {
             <div style={{ transform: "scale(0.62)", transformOrigin: "top center" }}>
               <BonLivraison
                 exp={exp}
-                codeRetrait={code}
                 photoPermisUrl={photoPermis}
                 photoPlaqueUrl={photoPlaque}
                 commercialNom={user?.nom || ""}
@@ -205,7 +194,6 @@ export function BonLivraisonModal({ exp, open, onClose }: Props) {
           <BonLivraison
             ref={captureRef}
             exp={exp}
-            codeRetrait={code}
             photoPermisUrl={photoPermis}
             photoPlaqueUrl={photoPlaque}
             commercialNom={user?.nom || ""}
