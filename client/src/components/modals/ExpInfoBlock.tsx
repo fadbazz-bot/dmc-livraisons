@@ -1,4 +1,5 @@
 import type { Expedition } from "@/types/domain";
+import { ListeCommandes } from "@/components/ListeCommandes";
 
 /**
  * Bloc d'info de l'expédition affiché dans toutes les modales d'action.
@@ -9,7 +10,7 @@ export function ExpInfoBlock({ exp }: { exp: Expedition }) {
     <div className="rounded-lg bg-slate-50 border border-slate-200 p-3 text-sm space-y-1">
       <div className="flex justify-between gap-2">
         <span className="text-slate-500">N° commande</span>
-        <span className="font-mono font-semibold text-slate-900">{exp.numCmdNav || "—"}</span>
+        <ListeCommandes valeur={exp.numCmdNav} apercu={3} className="justify-end font-mono font-semibold text-slate-900" />
       </div>
       <div className="flex justify-between gap-2">
         <span className="text-slate-500">Client</span>

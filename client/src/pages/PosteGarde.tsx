@@ -19,6 +19,7 @@ import { siteDeZone } from "@/lib/portee";
 import { ConfirmerClientModal } from "@/components/modals/ConfirmerClientModal";
 import { BarreOutilsTerrain, pastillesStandard } from "@/components/BarreOutilsTerrain";
 import { appliquer, compter, minutesDepuis, FILTRES_VIDES, PHOTOS_MIN, type FiltresTerrain } from "@/lib/listeTerrain";
+import { ListeCommandes } from "@/components/ListeCommandes";
 
 type Section = "clients" | "entrer" | "sortir";
 
@@ -478,9 +479,7 @@ function ExpActionCard({
       <div className="flex items-start justify-between gap-3 mb-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="font-mono text-sm font-semibold text-slate-900">
-              {exp.numCmdNav || "—"}
-            </span>
+            <ListeCommandes valeur={exp.numCmdNav} className="font-mono text-sm font-semibold text-slate-900" />
             <span className="text-slate-300">·</span>
             <span className="font-medium text-slate-800 truncate">
               {exp.nomClient || "Client inconnu"}

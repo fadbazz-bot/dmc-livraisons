@@ -15,6 +15,7 @@ import { useAuth } from "@/lib/auth";
 import { formatDuree, formatJourLong, formatTime, jourISO } from "@/lib/format";
 import { cn, includesLower } from "@/lib/cn";
 import { cacheSet, persistedCache } from "@/lib/persistentCache";
+import { ListeCommandes } from "@/components/ListeCommandes";
 
 // ─── Filtres ────────────────────────────────────────────────────────────────
 
@@ -486,7 +487,7 @@ function ExpeditionRow({
         {/* Identité de l'expédition */}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-            <span className="num font-medium text-slate-900">{exp.numCmdNav || "Sans n° de commande"}</span>
+            <ListeCommandes valeur={exp.numCmdNav} className="font-medium text-slate-900" />
             <span className="truncate font-semibold text-slate-900">{exp.nomClient || "Client inconnu"}</span>
             {exp.expParentId && (
               <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">Reliquat</span>
