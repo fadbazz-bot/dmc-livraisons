@@ -361,6 +361,8 @@ function handleRequest(e) {
       "getKpiChauffeurs":       () => getKpiChauffeurs(params),
       "initialiserModuleChauffeur": () => initialiserModuleChauffeur(params),
       "getEtatModuleChauffeur": () => getEtatModuleChauffeur(params),
+      "synchroniserIris":       () => synchroniserIris(params),
+      "getEtatIris":            () => getEtatIris(params),
       "chauffeurChargement":    () => chauffeurChargement(params),
       "flotteChargement":       () => flotteChargement(params),
       "getChargements":         () => getChargements(params),
@@ -5431,6 +5433,7 @@ function getLivraisonsFlotte(params) {
   if (params && params.chauffeurId) filtered = filtered.filter(e => e.CHAUFFEUR_FLOTTE_ID === params.chauffeurId);
   if (params && params.statut) filtered = filtered.filter(e => e.STATUT === params.statut);
 
+  const departsIris = irisDepartsConnus_();
   const results = filtered.map(e => {
     const cmd = cmdById[e.CMD_ID] || {};
     const suivi = suiviByExp[e.ID] || {};
@@ -5450,6 +5453,14 @@ function getLivraisonsFlotte(params) {
     if (e.T_SORTIE_SITE) {
       heureSortieSite = Utilities.formatDate(new Date(e.T_SORTIE_SITE), "Africa/Dakar", "HH:mm");
       loi10h = parseInt(heureSortieSite.slice(0, 2), 10) >= 10;
+    }
+    // Heure de départ réelle donnée par IRIS (balise GPS) : elle remplace la sortie du site quand elle existe
+    let heureDepartIris = "";
+    const plaqueDepart = irisPlaque_(suivi.PLAQUE || e.PLAQUE);
+    const jourDepart = dateReelle || (e.T0 ? String(e.T0).slice(0, 10) : "");
+    if (plaqueDepart && jourDepart && departsIris[jourDepart + "|" + plaqueDepart]) {
+      heureDepartIris = departsIris[jourDepart + "|" + plaqueDepart];
+      loi10h = parseInt(heureDepartIris.slice(0, 2), 10) >= 10;
     }
     // Heure d'inscription (coupure 16h)
     let inscriptionAvant16h = null, heureInscription = "";
@@ -5475,6 +5486,8 @@ function getLivraisonsFlotte(params) {
       dateLivraisonReelle: dateReelle,
       conformite,                            // "ok" | "retard" | null (pas encore livré)
       loi10h,                                // true si départ ≥ 10h
+      heureDepartIris,                       // heure de départ réelle (balise IRIS), vide si non connue
+      sourceDepart: heureDepartIris ? "iris" : "sortie_site",
       confirmeNav: e.CONFIRME_NAV === true || String(e.CONFIRME_NAV).toUpperCase() === "TRUE",
       // Suivi (édité par responsable flotte)
       motifRetard: suivi.MOTIF_RETARD || e.MOTIF_RETARD || "",
@@ -7302,6 +7315,7 @@ function installerDeclencheurs_() {
     { f: "verifierEcheances", c: function(b) { return b.timeBased().everyDays(1).atHour(6); } },
     { f: "sauvegardeQuotidienne", c: function(b) { return b.timeBased().everyDays(1).atHour(2); } },
     { f: "gpsNettoyer", c: function(b) { return b.timeBased().everyDays(1).atHour(3); } },
+    { f: "irisSynchroniserAujourdhui", c: function(b) { return b.timeBased().everyHours(1); } },
   ];
   const noms = voulus.map(function(v) { return v.f; });
   ScriptApp.getProjectTriggers().forEach(function(t) { if (noms.indexOf(t.getHandlerFunction()) !== -1) ScriptApp.deleteTrigger(t); });
@@ -7333,6 +7347,165 @@ function getEtatModuleChauffeur(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
   return Object.assign({ ok: true }, etatModuleChauffeur_());
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// CONNECTEUR IRIS AFRIQUE — heures de départ réelles des camions (balises GPS)
+// ═══════════════════════════════════════════════════════════════════════════════
+// Principe : pour chaque camion de la flotte, le premier trajet du jour donne l'heure de départ réelle.
+// Elle est enregistrée dans HEURE_DEPART_FLOTTE (une ligne par jour et par plaque) et sert au calcul LOI 10 h.
+// Sans clé d'accès (propriété de script IRIS_API_KEY), rien ne change : le calcul reste celui de la sortie du site.
+// La clé ne figure jamais dans le code ni dans le dépôt : elle se saisit dans Paramètres du projet > Propriétés du script.
+// Propriétés : IRIS_API_KEY (clé fournie par IRIS), IRIS_API_URL (facultatif, défaut https://mapon.com/api/v1).
+// Hypothèse à confirmer avec IRIS : leur plateforme repose sur l'API Mapon (unit/list.json, route/list.json).
+
+const IRIS_URL_DEFAUT = "https://mapon.com/api/v1";
+
+function irisConfig_() {
+  const p = PropertiesService.getScriptProperties();
+  const cle = String(p.getProperty("IRIS_API_KEY") || "").trim();
+  const url = String(p.getProperty("IRIS_API_URL") || IRIS_URL_DEFAUT).trim().replace(/\/+$/, "");
+  return { cle: cle, url: url, actif: !!cle };
+}
+
+/** Plaque comparable : majuscules, lettres et chiffres seulement (« DK-4821-AB » = « dk 4821 ab »). */
+function irisPlaque_(s) { return String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+
+/** Appel GET de l'API ; renvoie le contenu JSON ou lève une erreur lisible (sans jamais citer la clé). */
+function irisAppel_(cfg, chemin, requete) {
+  let url = cfg.url + "/" + chemin + "?key=" + encodeURIComponent(cfg.cle);
+  Object.keys(requete || {}).forEach(function(k) {
+    const v = requete[k];
+    (Array.isArray(v) ? v : [v]).forEach(function(x) { url += "&" + encodeURIComponent(k) + "=" + encodeURIComponent(x); });
+  });
+  const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
+  const code = r.getResponseCode();
+  let json = null;
+  try { json = JSON.parse(r.getContentText()); } catch (e) { json = null; }
+  if (code !== 200 || !json) throw new Error("IRIS : réponse " + code + " pour " + chemin);
+  if (json.error) throw new Error("IRIS : " + String((json.error && (json.error.msg || json.error.message)) || "erreur") + " (" + chemin + ")");
+  return json;
+}
+
+/** Fonction pure. Associe chaque camion IRIS à une plaque de la flotte et renvoie le premier départ du jour.
+ *  unites : réponse de unit/list.json ; routes : réponse de route/list.json ; plaques : [{plaque, chauffeurId, site}] ;
+ *  formatHeure(isoUtc) → "HH:mm" (heure de Dakar) ; borneDebutMs : début du jour (ms). */
+function irisPremiersDeparts_(unites, routes, plaques, formatHeure, borneDebutMs) {
+  const listeUnites = ((unites && unites.data && unites.data.units) || []);
+  const parUnite = {};
+  listeUnites.forEach(function(u) {
+    const id = String(u.unit_id !== undefined ? u.unit_id : u.id);
+    parUnite[id] = { numero: irisPlaque_(u.number), libelle: irisPlaque_(u.label || u.name) };
+  });
+  const sorties = {};
+  ((routes && routes.data && routes.data.units) || []).forEach(function(bloc) {
+    const id = String(bloc.unit_id !== undefined ? bloc.unit_id : bloc.id);
+    const u = parUnite[id]; if (!u) return;
+    const cible = plaques.find(function(p) {
+      const pl = irisPlaque_(p.plaque); if (!pl) return false;
+      return u.numero === pl || (u.libelle && u.libelle.indexOf(pl) !== -1);
+    });
+    if (!cible) return;
+    let premier = null;
+    (bloc.routes || []).forEach(function(r) {
+      if (r.type && String(r.type).toLowerCase() !== "route") return;     // on ignore les arrêts
+      const t = r.start && r.start.time; if (!t) return;
+      const ms = Date.parse(t); if (isNaN(ms) || ms < borneDebutMs) return;
+      if (premier === null || ms < premier) premier = ms;
+    });
+    if (premier === null) return;
+    const cle = irisPlaque_(cible.plaque);
+    if (!sorties[cle] || premier < sorties[cle].ms) {
+      sorties[cle] = { plaque: cible.plaque, chauffeurId: cible.chauffeurId || "", site: cible.site || "", ms: premier, heure: formatHeure(new Date(premier).toISOString()) };
+    }
+  });
+  return Object.keys(sorties).map(function(k) { return sorties[k]; });
+}
+
+function irisFeuille_() {
+  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  let sh = ss.getSheetByName("HEURE_DEPART_FLOTTE");
+  if (!sh) { ss.insertSheet("HEURE_DEPART_FLOTTE"); ensureSheetsExist(); sh = ss.getSheetByName("HEURE_DEPART_FLOTTE"); }
+  return sh;
+}
+
+/** Synchronise le jour donné (« aaaa-mm-jj », par défaut aujourd'hui à Dakar). Sans clé : ne fait rien. */
+function irisSynchroniser_(jour) {
+  const cfg = irisConfig_();
+  const j = jour || dakarJour_();
+  if (!cfg.actif) return { ok: true, actif: false, jour: j, enregistres: 0, message: "Connecteur IRIS non configuré (propriété IRIS_API_KEY absente)." };
+  const plaques = sheetToObjects(getSheet("FLOTTE_CHAUFFEURS"), COL_FLOTTE_CHAUFFEURS)
+    .filter(function(c) { return c.ACTIF !== false && String(c.ACTIF).toUpperCase() !== "FALSE" && c.PLAQUE; })
+    .map(function(c) { return { plaque: String(c.PLAQUE), chauffeurId: c.ID, site: c.SITE || "" }; });
+  if (!plaques.length) return { ok: true, actif: true, jour: j, enregistres: 0, message: "Aucune plaque dans la flotte." };
+  const debut = Date.parse(j + "T00:00:00Z");          // Dakar est à l'heure UTC, sans changement d'heure
+  const fin = debut + 24 * 3600 * 1000 - 1000;
+  const unites = irisAppel_(cfg, "unit/list.json", {});
+  const ids = ((unites.data && unites.data.units) || []).map(function(u) { return u.unit_id !== undefined ? u.unit_id : u.id; });
+  if (!ids.length) return { ok: true, actif: true, jour: j, enregistres: 0, message: "Aucun camion renvoyé par IRIS." };
+  const routes = irisAppel_(cfg, "route/list.json", { from: new Date(debut).toISOString().replace(".000", ""), till: new Date(fin).toISOString().replace(".000", ""), "unit_id[]": ids });
+  const formatHeure = function(iso) { return Utilities.formatDate(new Date(iso), "Africa/Dakar", "HH:mm"); };
+  const departs = irisPremiersDeparts_(unites, routes, plaques, formatHeure, debut);
+  const sh = irisFeuille_();
+  const donnees = sh.getDataRange().getValues();
+  let maj = 0, ajout = 0;
+  departs.forEach(function(d) {
+    const loi = parseInt(d.heure.slice(0, 2), 10) >= 10 ? "OUI" : "NON";
+    let ligne = -1;
+    for (let i = 1; i < donnees.length; i++) {
+      if (toIsoDate_(donnees[i][COL_HEURE_DEPART.DATE - 1]) === j && irisPlaque_(donnees[i][COL_HEURE_DEPART.PLAQUE - 1]) === irisPlaque_(d.plaque)) { ligne = i + 1; break; }
+    }
+    if (ligne > 0) {
+      sh.getRange(ligne, COL_HEURE_DEPART.HEURE_DEPART, 1, 1).setNumberFormat("@").setValue(d.heure);
+      sh.getRange(ligne, COL_HEURE_DEPART.LOI_10H, 1, 1).setValue(loi);
+      sh.getRange(ligne, COL_HEURE_DEPART.COMMENTAIRE, 1, 1).setValue("IRIS");
+      maj++;
+    } else {
+      const l = sh.getLastRow() + 1;
+      sh.getRange(l, 1, 1, 13).setNumberFormat("@").setValues([[genId(), j, d.chauffeurId, d.plaque, d.site, "", d.heure, "", "", "", loi, "", "IRIS"]]);
+      ajout++;
+    }
+  });
+  return { ok: true, actif: true, jour: j, camions: ids.length, departs: departs.length, ajoutes: ajout, misAJour: maj, enregistres: ajout + maj };
+}
+
+/** Déclencheur horaire : n'écrit rien tant que la clé n'est pas saisie ; une erreur IRIS n'arrête jamais l'application. */
+function irisSynchroniserAujourdhui() {
+  try { return irisSynchroniser_(); } catch (e) { console.error("IRIS : " + e.message); return { ok: false, message: e.message }; }
+}
+
+/** Table « aaaa-mm-jj|PLAQUE » → « HH:mm » des départs enregistrés par IRIS (lecture seule, vide en cas de problème). */
+function irisDepartsConnus_() {
+  const table = {};
+  try {
+    const sh = getSheet("HEURE_DEPART_FLOTTE"); if (!sh) return table;
+    sheetToObjects(sh, COL_HEURE_DEPART).forEach(function(r) {
+      if (String(r.COMMENTAIRE) !== "IRIS" || !r.HEURE_DEPART) return;
+      let h = r.HEURE_DEPART;
+      if (Object.prototype.toString.call(h) === "[object Date]") h = Utilities.formatDate(h, "Africa/Dakar", "HH:mm");
+      table[toIsoDate_(r.DATE) + "|" + irisPlaque_(r.PLAQUE)] = String(h).slice(0, 5);
+    });
+  } catch (e) { console.warn("IRIS lecture : " + e.message); }
+  return table;
+}
+
+function irisAutorise_(params) {
+  const u = ncUser_(params.acteurEmail);
+  if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé à l'administrateur ou au responsable des chauffeurs");
+  return u;
+}
+
+function synchroniserIris(params) {
+  irisAutorise_(params);
+  const jour = params.jour && /^\d{4}-\d{2}-\d{2}$/.test(String(params.jour)) ? String(params.jour) : "";
+  return irisSynchroniser_(jour);
+}
+
+function getEtatIris(params) {
+  irisAutorise_(params);
+  const cfg = irisConfig_();
+  const decl = ScriptApp.getProjectTriggers().some(function(t) { return t.getHandlerFunction() === "irisSynchroniserAujourdhui"; });
+  return { ok: true, configure: cfg.actif, url: cfg.url, declencheurActif: decl };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -9019,7 +9192,7 @@ const JOURNAL_ACTIONS = {
   majReclamation: "Réclamation traitée", annulerRdv: "Rendez-vous annulé", revoquerLienSuivi: "Lien de suivi révoqué",
   setParamsNotifications: "Réglages des messages clients", setParamsRapport: "Destinataires du rapport", setParamsPush: "Réglages des alertes téléphone",
   adminSupprimerLignes: "Lignes supprimées (administration)", adminRestaurer: "Corbeille : restauration", adminViderCorbeille: "Corbeille vidée", adminRecalculerTempsService: "Temps de service recalculés",
-  importNavConfirmation: "Import de confirmations NAV", initialiserModuleChauffeur: "Module chauffeur initialisé", creerSauvegarde: "Sauvegarde manuelle", restaurerSauvegarde: "Restauration d'une feuille",
+  importNavConfirmation: "Import de confirmations NAV", synchroniserIris: "Synchronisation IRIS (heures de départ)", initialiserModuleChauffeur: "Module chauffeur initialisé", creerSauvegarde: "Sauvegarde manuelle", restaurerSauvegarde: "Restauration d'une feuille",
   seedFlotteDemo: "Données de démonstration chargées", clearFlotteDemo: "Données de démonstration effacées", initSheets: "Feuilles initialisées",
 };
 const JOURNAL_SECRET_RE = /token|pin|pass|mdp|secret|photo|signature|fichier|base64|image|twilio|webhook|topic|cle$|key$|^data/i;
