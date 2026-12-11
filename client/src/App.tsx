@@ -73,7 +73,7 @@ function AppRouter() {
   // (il n'a accès qu'à la section Flotte interne)
   // L'agent showroom est redirigé directement sur son écran dédié
   const [location] = useLocation();
-  const defaultRoute = routeAccueil(user?.role ?? "");
+  const defaultRoute = routeAccueil(user?.role ?? "", user ?? undefined);
   // Accès direct par adresse : un rôle ne voit que ses propres écrans
   if (user && !routeAutorisee(user, location)) return <Redirect to={defaultRoute} />;
   return (

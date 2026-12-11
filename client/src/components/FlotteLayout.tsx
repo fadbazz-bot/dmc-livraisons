@@ -35,6 +35,7 @@ import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
 import { cn } from "@/lib/cn";
 import { notifNavigateurActive, useNotifNavigateur } from "@/lib/notifNavigateur";
+import { vuesFlotteAutorisees } from "@/lib/nav";
 
 interface FlotteSection {
   to: string;
@@ -97,7 +98,9 @@ export function FlotteLayout({ children, subtitle, rightSlot }: Props) {
   const [location] = useLocation();
   const qc = useQueryClient();
   const toast = useToast();
-  useNotifNavigateur(notifNavigateurActive());
+  const vuesOk = user ? vuesFlotteAutorisees(user) : null;   // visibilité simple : seulement les vues autorisées
+  // Les alertes flotte ne sont lisibles qu'avec la vue « Carte » (visibilité simple : sinon le serveur les refuse)
+  useNotifNavigateur(notifNavigateurActive() && (!vuesOk || vuesOk.includes("/flotte/carte")));
 
   const canAccess =
     user &&
@@ -147,7 +150,7 @@ export function FlotteLayout({ children, subtitle, rightSlot }: Props) {
       >
         {rightSlot && <div className="flex flex-wrap items-center gap-2">{rightSlot}</div>}
         <nav className="md:hidden -mx-1 flex gap-1 overflow-x-auto px-1" aria-label="Sections flotte">
-          {SECTIONS.map((s) => {
+          {SECTIONS.filter((s) => !vuesOk || vuesOk.includes(s.to)).map((s) => {
             const active = location === s.to || (s.to === "/flotte/aujourdhui" && location === "/flotte");
             const Icon = s.icon;
             return (

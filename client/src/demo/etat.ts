@@ -440,7 +440,12 @@ export function construireEtat(now: number = Date.now()): Etat {
   interne(null, "Dépôt Dakar", 19, "en_attente", 140, demain, { urgent: true });
   interne(null, "Parc Dakar", 13, "en_attente", 60, dans2);
   interne(null, "Dépôt Diamniadio", 1, "en_attente", 45, dans2);
-  interne(null, "Parc Dakar", 10, "en_attente", 30, dans2);
+  interne(null, "Parc Dakar", 10, "en_attente", 30, dans2, { extra: { contactNom: "M. Gueye", contactTel: "77 410 22 18" } });
+  // En attente de programmation : pas de date, le commercial les programmera quand le feu vert est donné
+  const sansDate = null as unknown as string;
+  interne(null, "Parc Dakar", 4, "en_attente", 95, sansDate, { extra: { attenteMotif: "transfert", attenteLibelle: "En attente de transfert", contactNom: "Mme Fall", contactTel: "78 300 41 07" } });
+  interne(null, "Showroom Dakar", 7, "en_attente", 70, sansDate, { extra: { attenteMotif: "feu_vert", attenteLibelle: "En attente du feu vert du client", contactTel: "76 220 15 90" } });
+  interne(null, "Dépôt Diamniadio", 11, "en_attente", 40, sansDate, { extra: { attenteMotif: "procuration", attenteLibelle: "En attente de procuration", contactNom: "M. Ba", contactTel: "77 118 63 52" } });
 
   // ─── Suivi : étiquettes de conformité, avis ─────────────────────────────────────
   const avis: Record<string, AvisD> = {};

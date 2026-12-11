@@ -11,7 +11,7 @@ import { periodeDepuisPreset } from "@/lib/periode";
 import { correspond } from "@/lib/similarite";
 import { cn } from "@/lib/cn";
 
-type Echeance = "" | "urgent" | "retard" | "aujourdhui" | "demain" | "plus_tard" | "a_attribuer";
+type Echeance = "" | "urgent" | "attente" | "retard" | "aujourdhui" | "demain" | "plus_tard" | "a_attribuer";
 
 /**
  * Vue d'ensemble de TOUTES les livraisons flotte pas encore soldées, toutes dates confondues :
@@ -38,11 +38,12 @@ export default function EnAttentePage() {
   const compte = useMemo(
     () => ({
       urgent: livraisons.filter((l) => l.urgent).length,
-      retard: livraisons.filter((l) => jours(l) < 0).length,
+      attente: livraisons.filter((l) => l.attenteMotif).length,
+      retard: livraisons.filter((l) => !l.attenteMotif && jours(l) < 0).length,
       aujourdhui: livraisons.filter((l) => jours(l) === 0).length,
       demain: livraisons.filter((l) => jours(l) === 1).length,
-      plus_tard: livraisons.filter((l) => jours(l) > 1).length,
-      a_attribuer: livraisons.filter((l) => !l.attributionValidee).length,
+      plus_tard: livraisons.filter((l) => !l.attenteMotif && jours(l) > 1).length,
+      a_attribuer: livraisons.filter((l) => !l.attenteMotif && !l.attributionValidee).length,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [livraisons, today],
@@ -53,11 +54,12 @@ export default function EnAttentePage() {
       if (search.trim() && !correspond(`${l.numCmdNav} ${l.nomClient} ${l.zone} ${l.chauffeurNom} ${l.chauffeurPlaque} ${l.commercialNom}`, search)) return false;
       switch (echeance) {
         case "urgent": return !!l.urgent;
+        case "attente": return !!l.attenteMotif;
         case "retard": return jours(l) < 0;
         case "aujourdhui": return jours(l) === 0;
         case "demain": return jours(l) === 1;
-        case "plus_tard": return jours(l) > 1;
-        case "a_attribuer": return !l.attributionValidee;
+        case "plus_tard": return !l.attenteMotif && jours(l) > 1;
+        case "a_attribuer": return !l.attenteMotif && !l.attributionValidee;
         default: return true;
       }
     });
@@ -73,6 +75,7 @@ export default function EnAttentePage() {
   const puces: { value: Echeance; label: string; n?: number; rouge?: boolean }[] = [
     { value: "", label: "Toutes", n: livraisons.length },
     { value: "urgent", label: "Urgentes", n: compte.urgent, rouge: true },
+    { value: "attente", label: "En attente de programmation", n: compte.attente },
     { value: "retard", label: "En retard", n: compte.retard, rouge: true },
     { value: "aujourdhui", label: "Aujourd'hui", n: compte.aujourdhui },
     { value: "demain", label: "Demain", n: compte.demain },

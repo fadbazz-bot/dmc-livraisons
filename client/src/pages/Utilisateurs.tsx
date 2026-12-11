@@ -13,7 +13,8 @@ import {
   Search,
 } from "lucide-react";
 import { api } from "@/api/appsScript";
-import type { Role, Utilisateur } from "@/types/domain";
+import type { NiveauFlotte, Role, Utilisateur } from "@/types/domain";
+import { FLOTTE_SOUS_MENU } from "@/lib/nav";
 import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
 import { Modal } from "@/components/Modal";
@@ -27,7 +28,7 @@ const ROLES: { value: Role; label: string; description: string }[] = [
   { value: "agent_showroom", label: "Agent showroom", description: "Autorise l'entrée client au showroom — connexion par PIN" },
   { value: "coordinateur", label: "Coordinateur", description: "Coordonne les sites : aide les agents, corrige leurs erreurs (annuler une validation, rattacher une plaque…), décide sur les non-conformités et valide les justificatifs. Sans droits admin." },
   { value: "chauffeur",    label: "Chauffeur",     description: "Chauffeur DMC — téléphone / tablette, suivi GPS et preuves de livraison — connexion par PIN" },
-  { value: "chef_flotte",  label: "Chef Flotte",   description: "Gère les chauffeurs et la flotte interne (vue Flotte interne uniquement)" },
+  { value: "chef_flotte",  label: "Responsable chauffeurs", description: "Gère les chauffeurs et la flotte interne (vue Flotte interne uniquement). Visibilité complète ou simple (planning et attribution)." },
 ];
 
 const SITES = ["Dakar", "Diamniadio"] as const;
@@ -41,6 +42,7 @@ export default function UtilisateursPage() {
   const [search, setSearch] = useState("");
   const [editingUser, setEditingUser] = useState<Utilisateur | null>(null);
   const [adding, setAdding] = useState(false);
+  const [vuesSimple, setVuesSimple] = useState(false);
 
   const { data: users = [], isLoading, refetch, isFetching, error } = useQuery({
     queryKey: ["utilisateurs"],
@@ -119,6 +121,10 @@ export default function UtilisateursPage() {
               <RefreshCw className={cn("h-4 w-4", isFetching && "animate-spin")} />
               <span className="hidden sm:inline">Rafraîchir</span>
             </button>
+            <button onClick={() => setVuesSimple(true)} className="btn-outline gap-1.5" title="Choisir les écrans du responsable des chauffeurs en visibilité simple">
+              <Truck className="h-4 w-4" />
+              <span className="hidden sm:inline">Vues du profil simple</span>
+            </button>
             <button onClick={() => setAdding(true)} className="btn-primary gap-1.5">
               <Plus className="h-4 w-4" />
               Nouvel utilisateur
@@ -190,6 +196,7 @@ export default function UtilisateursPage() {
       </div>
 
       {/* Modales */}
+      {vuesSimple && <VuesSimpleModal onClose={() => setVuesSimple(false)} />}
       {(adding || editingUser) && (
         <UserFormModal
           existing={editingUser}
@@ -200,6 +207,81 @@ export default function UtilisateursPage() {
         />
       )}
     </div>
+  );
+}
+
+// ─── Vues du profil « visibilité simple » du responsable des chauffeurs ──────────────
+
+function VuesSimpleModal({ onClose }: { onClose: () => void }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const { data, isLoading, error } = useQuery({ queryKey: ["vues-flotte-simple"], queryFn: () => api.referentiels.vuesFlotteSimple() });
+  const [choix, setChoix] = useState<string[] | null>(null);
+  const vues = choix ?? data?.vues ?? [];
+  const fixes = data?.fixes ?? ["/flotte/planning"];
+  const ecrans = FLOTTE_SOUS_MENU.filter((c) => data?.catalogue.includes(c.to));
+  const rubriques = Array.from(new Set(ecrans.map((c) => c.section)));
+
+  const enregistrer = useMutation({
+    mutationFn: () => api.referentiels.definirVuesFlotteSimple(vues),
+    onSuccess: () => {
+      toast.success("Vues du profil simple enregistrées");
+      qc.invalidateQueries({ queryKey: ["vues-flotte-simple"] });
+      onClose();
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  const bascule = (to: string) => setChoix(vues.includes(to) ? vues.filter((v) => v !== to) : [...vues, to]);
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      size="lg"
+      title="Vues du responsable des chauffeurs en visibilité simple"
+      description="Le planning (Kanban d'attribution) est toujours inclus. Cochez les écrans à ajouter : ils apparaissent au prochain chargement du site, et les fonctions des autres écrans restent bloquées côté serveur."
+      footer={
+        <>
+          <button type="button" onClick={onClose} className="btn-outline">Annuler</button>
+          <button type="button" onClick={() => enregistrer.mutate()} disabled={enregistrer.isPending || isLoading} className="btn-primary">
+            {enregistrer.isPending ? "Enregistrement…" : "Enregistrer"}
+          </button>
+        </>
+      }
+    >
+      {isLoading && <p className="text-sm text-slate-500">Chargement…</p>}
+      {error && <p className="text-sm text-red-600">{error instanceof Error ? error.message : "Erreur"}</p>}
+      <div className="space-y-4">
+        {rubriques.map((r) => (
+          <div key={r}>
+            <div className="mb-1 text-xs font-medium text-slate-500">{r}</div>
+            <div className="grid gap-1 sm:grid-cols-2">
+              {ecrans.filter((c) => c.section === r).map((c) => {
+                const fixe = fixes.includes(c.to);
+                const coche = fixe || vues.includes(c.to);
+                const Icone = c.icon;
+                return (
+                  <label
+                    key={c.to}
+                    className={cn(
+                      "flex items-center gap-2 rounded-lg border px-3 py-2 text-sm",
+                      coche ? "border-brand-900 bg-brand-50" : "border-slate-200 hover:border-slate-300",
+                      fixe ? "cursor-default" : "cursor-pointer",
+                    )}
+                  >
+                    <input type="checkbox" checked={coche} disabled={fixe} onChange={() => bascule(c.to)} />
+                    <Icone className="h-4 w-4 text-slate-500" />
+                    <span className="flex-1">{c.label}</span>
+                    {fixe && <span className="text-[11px] text-slate-500">toujours inclus</span>}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+        <p className="text-xs text-slate-500">« Sécurité & sauvegardes » reste réservé à l'administrateur.</p>
+      </div>
+    </Modal>
   );
 }
 
@@ -240,6 +322,12 @@ function UserRow({
           <span className="badge-info inline-flex items-center gap-1">
             <Truck className="h-3 w-3" />
             Superviseur flotte
+          </span>
+        )}
+        {user.role === "chef_flotte" && (
+          <span className={cn("inline-flex items-center gap-1", user.niveauFlotte === "simple" ? "badge-neutral" : "badge-info")}>
+            <Truck className="h-3 w-3" />
+            {user.niveauFlotte === "simple" ? "Visibilité simple" : "Visibilité complète"}
           </span>
         )}
         {user.role === "admin" && (
@@ -305,6 +393,7 @@ function UserFormModal({
   const [zone, setZone] = useState(existing?.zone ?? "");
   const [pin, setPin] = useState(existing?.pin ?? "");
   const [superviseurFlotte, setSuperviseurFlotte] = useState(!!existing?.superviseurFlotte);
+  const [niveauFlotte, setNiveauFlotte] = useState<NiveauFlotte>(existing?.niveauFlotte === "simple" ? "simple" : "complet");
 
   const isEdit = !!existing;
 
@@ -320,6 +409,7 @@ function UserFormModal({
           zone: zone || undefined,
           pin: pin || undefined,
           superviseurFlotte: role === "commercial" ? superviseurFlotte : false,
+          niveauFlotte: role === "chef_flotte" ? niveauFlotte : undefined,
         });
       } else {
         return api.referentiels.ajouterUser({
@@ -330,6 +420,7 @@ function UserFormModal({
           zone: zone || undefined,
           pin: pin || undefined,
           superviseurFlotte: role === "commercial" ? superviseurFlotte : false,
+          niveauFlotte: role === "chef_flotte" ? niveauFlotte : undefined,
         });
       }
     },
@@ -506,6 +597,30 @@ function UserFormModal({
                   : "Communique ce PIN au chef de poste — il s'en sert pour se connecter."}
             </p>
           </div>
+        )}
+
+        {role === "chef_flotte" && (
+          <fieldset className="space-y-2">
+            <legend className="label">Visibilité du responsable des chauffeurs</legend>
+            {([
+              { v: "complet", t: "Complète", d: "Toutes les vues de la flotte interne (vue actuelle)." },
+              { v: "simple", t: "Simple", d: "Planning (attribution des chauffeurs avec le Kanban) et calendrier. L'administrateur peut ajouter d'autres vues à ce profil." },
+            ] as { v: NiveauFlotte; t: string; d: string }[]).map((o) => (
+              <label
+                key={o.v}
+                className={cn(
+                  "flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-all",
+                  niveauFlotte === o.v ? "border-brand-900 bg-brand-50 ring-2 ring-brand-200" : "border-slate-200 hover:border-slate-300",
+                )}
+              >
+                <input type="radio" name="niveauFlotte" checked={niveauFlotte === o.v} onChange={() => setNiveauFlotte(o.v)} className="mt-1" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-medium text-slate-900">{o.t}</div>
+                  <div className="text-xs text-slate-500">{o.d}</div>
+                </div>
+              </label>
+            ))}
+          </fieldset>
         )}
 
         {role === "commercial" && (

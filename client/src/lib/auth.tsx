@@ -126,6 +126,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.hash = "#/";
   }, []);
 
+  // Responsable des chauffeurs : le niveau de visibilité et les vues autorisées peuvent avoir été changés par l'admin
+  // depuis la dernière connexion. On les relit à chaque ouverture (et on garde la dernière valeur connue en attendant).
+  useEffect(() => {
+    if (!user || user.role !== "chef_flotte") return;
+    let annule = false;
+    api.referentiels.monAccesFlotte(user.email).then((a) => {
+      if (annule) return;
+      setUser((u) => {
+        if (!u || u.email !== user.email) return u;
+        const memes = u.niveauFlotte === a.niveau && JSON.stringify(u.vuesFlotte ?? null) === JSON.stringify(a.vues);
+        return memes ? u : { ...u, niveauFlotte: a.niveau, vuesFlotte: a.vues };
+      });
+    }).catch(() => { /* hors ligne : on garde la dernière valeur connue ; le serveur refuse de toute façon ce qui n'est pas permis */ });
+    return () => { annule = true; };
+  }, [user?.email, user?.role]);
+
   // Session expirée ou sans jeton (ex. connexion ouverte avant la mise en place des sessions sécurisées)
   useEffect(() => {
     const surExpiration = (ev: Event) => {

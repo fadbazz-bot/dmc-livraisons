@@ -651,6 +651,7 @@ function CarteMission(props: {
         {m.telephone && (
           <a href={`tel:${m.telephone.replace(/\s+/g, "")}`} className="flex items-center gap-2 text-brand-700">
             <Phone className="h-4 w-4" /> {m.telephone}
+            {m.contactDonneParCommercial && <span className="rounded bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold text-brand-800">Contact de la livraison</span>}
           </a>
         )}
         {m.commentaireClient && <p className="rounded bg-slate-50 p-2 text-xs text-slate-600">{m.commentaireClient}</p>}

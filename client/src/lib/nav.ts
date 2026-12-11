@@ -62,6 +62,27 @@ export interface NavChild {
   section: string;
 }
 
+/** Vues de la flotte du niveau « simple » tant que le serveur n'a pas répondu (même valeur par défaut que le serveur). */
+export const VUES_FLOTTE_SIMPLE_DEFAUT = ["/flotte/planning", "/flotte/planifiees"];
+
+type CompteNav = { role: string; superviseurFlotte?: boolean; niveauFlotte?: string; vuesFlotte?: string[] | null };
+
+/**
+ * Responsable des chauffeurs en visibilité simple : liste des vues de la flotte qu'il peut ouvrir.
+ * null = pas de restriction (autres rôles, ou responsable des chauffeurs en visibilité complète).
+ */
+export function vuesFlotteAutorisees(user: CompteNav): string[] | null {
+  if (user.role !== "chef_flotte" || user.niveauFlotte !== "simple") return null;
+  const l = user.vuesFlotte && user.vuesFlotte.length ? user.vuesFlotte : VUES_FLOTTE_SIMPLE_DEFAUT;
+  return l.includes("/flotte/planning") ? l : ["/flotte/planning", ...l];
+}
+
+/** Sous-menu « Flotte interne » visible pour ce compte (restreint en visibilité simple). */
+export function sousMenuFlottePour(user: CompteNav): NavChild[] {
+  const ok = vuesFlotteAutorisees(user);
+  return ok ? FLOTTE_SOUS_MENU.filter((c) => ok.includes(c.to)) : FLOTTE_SOUS_MENU;
+}
+
 /** Rôles qui travaillent surtout sur téléphone, sur le terrain : style plus gros et plus doux. */
 export function estRoleTerrain(role: string): boolean {
   return role === "chauffeur" || role === "chef_poste" || role === "agent_showroom";
@@ -134,8 +155,9 @@ export const ROLE_LABELS: Record<string, string> = {
 };
 
 /** Entrées de navigation visibles pour un utilisateur (même règles bureau et mobile). */
-export function navPourUtilisateur(user: { role: string; superviseurFlotte?: boolean }): NavItem[] {
+export function navPourUtilisateur(user: CompteNav): NavItem[] {
   const role = user.role as Role;
+  const ok = vuesFlotteAutorisees(user);
   return NAV.filter((n) => {
     if (role === "chef_flotte") return n.to === "/flotte/aujourdhui";
     if (role === "agent_showroom") return n.to === "/agent-showroom";
@@ -143,6 +165,10 @@ export function navPourUtilisateur(user: { role: string; superviseurFlotte?: boo
     if (n.roles && !n.roles.includes(role)) return false;
     if (n.flagSuperviseur && role !== "admin" && !user.superviseurFlotte) return false;
     return true;
+  }).map((n) => {
+    // Visibilité simple : l'entrée « Flotte interne » ouvre la première vue autorisée (le planning), pas « Aujourd'hui »
+    if (ok && n.children) return { ...n, to: ok[0], children: sousMenuFlottePour(user) };
+    return n;
   });
 }
 
@@ -160,9 +186,9 @@ export function initiales(nom: string): string {
 }
 
 /** Écran d'accueil de chaque rôle (jamais la vue commerciale pour le terrain). */
-export function routeAccueil(role: string): string {
+export function routeAccueil(role: string, user?: CompteNav): string {
   switch (role) {
-    case "chef_flotte":    return "/flotte/aujourdhui";
+    case "chef_flotte":    return (user && vuesFlotteAutorisees(user)?.[0]) || "/flotte/aujourdhui";
     case "agent_showroom": return "/agent-showroom";
     case "chauffeur":      return "/chauffeur";
     case "chef_poste":     return "/poste-garde";
@@ -176,10 +202,14 @@ export function routeAccueil(role: string): string {
  * Le rôle a-t-il le droit d'ouvrir cette adresse ? Les menus cachent déjà les pages
  * interdites, mais taper l'adresse à la main (ou un vieux favori) les ouvrait quand même.
  */
-export function routeAutorisee(user: { role: string; superviseurFlotte?: boolean }, path: string): boolean {
+export function routeAutorisee(user: CompteNav, path: string): boolean {
   const role = user.role as Role;
   if (path === "/" || role === "admin") return true;
-  if (role === "chef_flotte") return path.startsWith("/flotte") || path === "/referentiels-flotte";
+  if (role === "chef_flotte") {
+    const ok = vuesFlotteAutorisees(user);
+    if (ok) return ok.includes(path);
+    return path.startsWith("/flotte") || path === "/referentiels-flotte";
+  }
   if (role === "agent_showroom") return path === "/agent-showroom";
   if (role === "chauffeur") return path === "/chauffeur";
   if (role === "chef_poste") return path === "/poste-garde";

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Hourglass, Phone } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { ChauffeurFlotte, EtatLivraison, LivraisonFlotte, PrepareVeille, TypeMouvement } from "@/types/domain";
 import { useToast } from "@/components/Toast";
@@ -179,10 +179,22 @@ function Ligne({
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="num whitespace-nowrap font-medium text-slate-800">{l.numCmdNav || "—"}</span>
           {l.urgent && <UrgentBadge />}
+          {l.attenteMotif && (
+            <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+              <Hourglass className="h-3 w-3" />{l.attenteLibelle || "En attente de programmation"}
+            </span>
+          )}
         </div>
         <div className="font-medium text-slate-900 truncate max-w-[220px]" title={l.nomClient}>
           {l.nomClient || "—"}
         </div>
+        {l.contactTel && (
+          <div className="flex items-center gap-1 text-[11px] text-slate-700">
+            <Phone className="h-3 w-3 shrink-0 text-slate-400" />
+            {l.contactNom && <span className="truncate max-w-[110px]">{l.contactNom}</span>}
+            <a href={`tel:${l.contactTel.replace(/[^\d+]/g, "")}`} className="num font-medium text-brand-700 hover:underline">{l.contactTel}</a>
+          </div>
+        )}
         <div className="text-[11px] text-slate-500 truncate max-w-[220px]">{l.zone} · {l.commercialNom}</div>
         <div className="text-[11px] text-slate-500">
           Inscrite à <span className="num">{l.heureInscription || "—"}</span>
@@ -255,6 +267,11 @@ function Ligne({
 
       <td className={cn("px-3 py-2 min-w-[210px]", cellMobile)}>
         <span className="text-xs text-slate-500 md:hidden">Chauffeur et véhicule</span>
+        {l.attenteMotif ? (
+          <div className="rounded-md border border-dashed border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-800">
+            À programmer avant d'attribuer un chauffeur : glisse la carte sur un jour dans le Planning (vue « Par jour »).
+          </div>
+        ) : (
         <div className="space-y-1.5">
           <SelectChauffeur value={att.chauffeurId} chauffeurs={chauffeurs} disabled={att.validee} aAttribuer={aAttribuer} onChange={att.changeChauffeur} />
           <ChampVehicule
@@ -269,6 +286,7 @@ function Ligne({
           />
           {aAttribuer && att.chauffeurId && <div className="text-[10px] text-amber-700">Choisi mais non validé</div>}
         </div>
+        )}
       </td>
 
       <td className={cn("px-3 py-2", cellMobile)}>

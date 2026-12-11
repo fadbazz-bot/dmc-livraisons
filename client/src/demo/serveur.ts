@@ -14,6 +14,7 @@ import type {
 import { LIBELLES_RESERVE } from "@/types/chauffeur";
 import type { FriseLivraison, NonConformite } from "@/api/appsScript";
 import { calculerDatePrevueLocale } from "@/lib/flotte";
+import { FLOTTE_SOUS_MENU, VUES_FLOTTE_SIMPLE_DEFAUT } from "@/lib/nav";
 import { categorieZone, siteDeZone } from "@/lib/portee";
 import { CHAUFFEURS, CLIENTS, SITE_DAKAR, SITE_DIAM, telephoneClient } from "./donnees";
 import { CATEGORIES_DEP, pilotageDemo } from "./pilotage";
@@ -262,6 +263,7 @@ function enLivraison(e: ExpD): LivraisonFlotte {
     problemeLivraison: e.problemeLivraison, prepareVeille: e.prepareVeille, typeMouvement: e.typeMouvement, attributionValidee: e.attributionValidee,
     dateReelleSaisie: e.dateReelleSaisie, chauffeurId: e.chauffeurFlotteId ?? "", chauffeurNom: ch?.nom ?? e.chauffeur ?? "",
     chauffeurPlaque: e.plaqueFlotte || ch?.plaque || e.plaque || "",
+    attenteMotif: e.attenteMotif ?? "", attenteLibelle: e.attenteLibelle ?? "", contactNom: e.contactNom ?? "", contactTel: e.contactTel ?? "",
   };
 }
 
@@ -834,6 +836,14 @@ function actionJalon(email: string, p: any): any {
 
 function motifsFlotteListe() { return etat().motifsFlotte; }
 
+function vuesSimpleDemo(): string[] {
+  try {
+    const v = JSON.parse(localStorage.getItem("dmc-demo-vues-simple") || "null");
+    if (Array.isArray(v) && v.length) return v;
+  } catch { /* valeur par défaut */ }
+  return VUES_FLOTTE_SIMPLE_DEFAUT;
+}
+
 async function traiter(action: string, p: any): Promise<any> {
   const s = etat();
   const now = Date.now();
@@ -866,7 +876,14 @@ async function traiter(action: string, p: any): Promise<any> {
       const cmdId = prochainId("CMD");
       const cli = CLIENTS.find((c) => c.nom.toLowerCase() === String(p.nomClient || "").toLowerCase());
       const interne = p.modeLivraison === "interne";
-      const prevue = interne ? (p.urgent ? aujourdhui() : calculerDatePrevueLocale(new Date())) : null;
+      const LIBELLES_ATTENTE: Record<string, string> = { transfert: "En attente de transfert", procuration: "En attente de procuration", feu_vert: "En attente du feu vert du client" };
+      const attente = interne && p.attenteMotif && LIBELLES_ATTENTE[p.attenteMotif] ? String(p.attenteMotif) : "";
+      if (p.attenteMotif && !attente) throw new Error("Motif d'attente inconnu.");
+      const urgentFinal = !!p.urgent && !attente;
+      const contactTel = interne ? String(p.contactTel ?? "").trim() : "";
+      if (interne && contactTel.replace(/\D/g, "").length < 8) throw new Error("En livraison interne, le téléphone du contact du client est obligatoire (8 chiffres au moins).");
+      const contactNom = interne ? String(p.contactNom ?? "").trim() : "";
+      const prevue = interne && !attente ? (urgentFinal ? aujourdhui() : calculerDatePrevueLocale(new Date())) : null;
       const out: any[] = [];
       (p.expeditions ?? []).forEach((x: any, i: number) => {
         const id = prochainId("EXP");
@@ -878,13 +895,14 @@ async function traiter(action: string, p: any): Promise<any> {
           responsableEmail: resp?.email ?? x.magasinEmail ?? null, chefPosteEmail: null, nomActeurCommercial: p.commercialNom || u?.nom || "", nomActeurGarde: "", nomActeurResponsable: "",
           plaque: null, chauffeur: null, numeroChauffeur: null, numeroBL: null, photoChargement: null, motifRetard: null, commentaireRetard: null, validationControleur: null,
           controleurEmail: null, commentaireControleur: null, dureePreparation: null, dureeService: null, dureeAttente: null, modeLivraison: interne ? "interne" : "externe",
-          urgent: !!p.urgent, dateLivraisonPrevue: prevue, chauffeurFlotteId: null, confirmeNav: false, nbPhotosChargement: 0, dossierPhotosUrl: null,
+          urgent: urgentFinal, dateLivraisonPrevue: prevue, chauffeurFlotteId: null, confirmeNav: false,
+          attenteMotif: attente as ExpD["attenteMotif"], attenteLibelle: attente ? LIBELLES_ATTENTE[attente] : "", contactNom, contactTel, nbPhotosChargement: 0, dossierPhotosUrl: null,
           clientRefId: cli?.id ?? "", commercialNom: p.commercialNom || u?.nom || "", commentaireSuivi: "", etat: "en_attente", raisonNonLivre: "", problemeLivraison: "",
           prepareVeille: "", typeMouvement: "livraison", attributionValidee: false, dateReelleSaisie: null, motifFlotte: "", plaqueFlotte: "", mission: null,
           codeRetrait: String(Math.floor(1000 + Math.random() * 9000)),
         };
         s.exps.unshift(e);
-        out.push({ id, numExpedition: e.numExpedition, zone, magasinLabel: zone, magasinEmail: x.magasinEmail ?? "", magasinNom: x.magasinNom ?? resp?.nom ?? "", modeLivraison: e.modeLivraison, dateLivraisonPrevue: prevue, urgent: !!p.urgent });
+        out.push({ id, numExpedition: e.numExpedition, zone, magasinLabel: zone, magasinEmail: x.magasinEmail ?? "", magasinNom: x.magasinNom ?? resp?.nom ?? "", modeLivraison: e.modeLivraison, dateLivraisonPrevue: prevue, urgent: urgentFinal, attenteMotif: e.attenteMotif, attenteLibelle: e.attenteLibelle, contactNom, contactTel });
       });
       sauver();
       return { ok: true, cmdId, expeditions: out };
@@ -1043,7 +1061,17 @@ async function traiter(action: string, p: any): Promise<any> {
     // ── Référentiels ────────────────────────────────────────────────────────
     case "getUtilisateurs": return s.utilisateurs.filter((x) => x.actif !== false && (!p.role || x.role === p.role) && (!p.site || x.site === p.site) && (!p.zone || x.zone === p.zone));
     case "getAllUtilisateurs": return s.utilisateurs;
-    case "addUser": s.utilisateurs.push({ id: prochainId("U"), email: p.email, nom: p.nom, role: p.role, site: p.site ?? "", zone: p.zone ?? "", actif: true, pin: p.pin, superviseurFlotte: !!p.superviseurFlotte }); sauver(); return { ok: true };
+    case "getMonAccesFlotte": {
+      const niveau = u?.niveauFlotte === "simple" ? "simple" : "complet";
+      return { niveau, vues: niveau === "simple" ? vuesSimpleDemo() : null };
+    }
+    case "getVuesFlotteSimple": return { ok: true, vues: vuesSimpleDemo(), defaut: VUES_FLOTTE_SIMPLE_DEFAUT, fixes: ["/flotte/planning"], catalogue: FLOTTE_SOUS_MENU.map((c) => c.to).filter((t) => t !== "/flotte/securite") };
+    case "setVuesFlotteSimple": {
+      const l = Array.from(new Set<string>(["/flotte/planning", ...(Array.isArray(p.vues) ? p.vues.map(String) : [])]));
+      try { localStorage.setItem("dmc-demo-vues-simple", JSON.stringify(l)); } catch { /* démo : sans stockage on garde la valeur par défaut */ }
+      return { ok: true, vues: l };
+    }
+    case "addUser": s.utilisateurs.push({ id: prochainId("U"), email: p.email, nom: p.nom, role: p.role, site: p.site ?? "", zone: p.zone ?? "", actif: true, pin: p.pin, superviseurFlotte: !!p.superviseurFlotte, ...(p.role === "chef_flotte" ? { niveauFlotte: p.niveauFlotte === "simple" ? "simple" : "complet" } : {}) }); sauver(); return { ok: true };
     case "updateUser": { const x = s.utilisateurs.find((y) => y.id === p.id); if (x) Object.assign(x, Object.fromEntries(Object.entries(p).filter(([k, v]) => k !== "id" && v !== undefined))); sauver(); return { ok: true }; }
     case "deleteUser": { const x = s.utilisateurs.find((y) => y.id === p.id); if (x) x.actif = false; sauver(); return { ok: true }; }
     case "hardDeleteUser": s.utilisateurs = s.utilisateurs.filter((y) => y.id !== p.id); sauver(); return { ok: true };
@@ -1103,6 +1131,7 @@ async function traiter(action: string, p: any): Promise<any> {
     }
     case "assignChauffeurLivraison": {
       const e = expParId(p.expId);
+      if (e.attenteMotif && p.chauffeurId) throw new Error("Cette livraison est en attente de programmation : programme-la d'abord (donne-lui une date).");
       if (p.chauffeurId !== undefined) {
         const ch = s.chauffeurs.find((c) => c.id === p.chauffeurId);
         e.chauffeurFlotteId = ch?.id ?? null; e.chauffeur = ch?.nom ?? null; e.plaqueFlotte = ch?.plaque ?? ""; e.plaque = ch?.plaque ?? e.plaque;
@@ -1116,10 +1145,18 @@ async function traiter(action: string, p: any): Promise<any> {
     }
     case "replanifierLivraison": {
       const e = expParId(p.expId);
-      if (e.dateLivraisonPrevue === p.date) return { ok: true, inchange: true };
-      e.dateLivraisonPrevue = p.date; e.attributionValidee = false;
+      if (e.dateLivraisonPrevue === p.date && !e.attenteMotif) return { ok: true, inchange: true };
+      e.dateLivraisonPrevue = p.date; e.attributionValidee = false; e.attenteMotif = ""; e.attenteLibelle = "";
       sauver();
       return { ok: true };
+    }
+    case "programmerLivraison": {
+      const e = expParId(p.expId);
+      if (!e.attenteMotif) throw new Error("Cette livraison est déjà programmée.");
+      const date = p.date ? String(p.date) : p.urgent ? aujourdhui() : calculerDatePrevueLocale(new Date());
+      e.dateLivraisonPrevue = date; e.urgent = !!p.urgent || date === aujourdhui() && !!p.urgent; e.attenteMotif = ""; e.attenteLibelle = ""; e.attributionValidee = false;
+      sauver();
+      return { ok: true, date, urgent: !!e.urgent };
     }
     case "getKpiFlotte": return kpiFlotte(p);
     case "importNavConfirmation": {
@@ -1151,7 +1188,7 @@ async function traiter(action: string, p: any): Promise<any> {
         const pt = s.pointsClients[e.clientRefId];
         const m = e.mission;
         return {
-          expId: e.id, numCmd: e.numCmdNav, client: e.nomClient, adresse: cli?.lieu ?? "", contact: cli?.contact ?? "", telephone: cli ? telephoneClient(CLIENTS.indexOf(cli)) : "",
+          expId: e.id, numCmd: e.numCmdNav, client: e.nomClient, adresse: cli?.lieu ?? "", contact: e.contactNom || (cli?.contact ?? ""), telephone: e.contactTel || (cli ? telephoneClient(CLIENTS.indexOf(cli)) : ""), contactDonneParCommercial: !!e.contactTel,
           commentaireClient: s.clients.find((c) => c.id === e.clientRefId)?.commentaire ?? "", demandeDecharge: !!s.clients.find((c) => c.id === e.clientRefId)?.demandeDecharg,
           datePrevue: e.dateLivraisonPrevue ?? "", urgent: !!e.urgent, typeMouvement: e.typeMouvement, commentaire: e.commentaireSuivi, etat: e.etat,
           statut: (m?.statut ?? "a_recuperer") as StatutMission, point: pt ?? null, pointConnu: !!pt, tRecupere: m?.tRecupere ?? null, tArrive: m?.tArrive ?? null,

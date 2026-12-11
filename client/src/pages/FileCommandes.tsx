@@ -4,13 +4,14 @@ import { dansPeriode, periodeDepuisPreset, periodeDepuisSauvegarde, type Periode
 import { memeMagasin, porteeDe } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Search, RefreshCw, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera } from "lucide-react";
+import { Search, RefreshCw, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera, Hourglass, Phone, CalendarClock } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { Expedition, StatutExpedition } from "@/types/domain";
 import { StatutBadge, STATUT_BAR } from "@/components/StatutBadge";
 import { JalonTimeline } from "@/components/JalonTimeline";
 import { PageHeader } from "@/components/PageHeader";
 import { BonLivraisonModal } from "@/components/modals/BonLivraisonModal";
+import { ProgrammerLivraisonModal } from "@/components/modals/ProgrammerLivraisonModal";
 import { useAuth } from "@/lib/auth";
 import { formatDuree, formatJourLong, formatTime, jourISO } from "@/lib/format";
 import { cn, includesLower } from "@/lib/cn";
@@ -79,6 +80,7 @@ export default function FileCommandesPage() {
   const [limite, setLimite] = useState(PAGE);
 
   const [bonExp, setBonExp] = useState<Expedition | null>(null);
+  const [aProgrammer, setAProgrammer] = useState<Expedition | null>(null);
 
   // Mémorise la période, le tri et « mes commandes » d'une visite à l'autre
   useEffect(() => {
@@ -395,6 +397,8 @@ export default function FileCommandesPage() {
                       exp={e}
                       showBon={peutVoirBon && !!e.tEntreeSite}
                       onShowBon={() => setBonExp(e)}
+                      peutProgrammer={user?.role === "commercial" || user?.role === "admin"}
+                      onProgrammer={() => setAProgrammer(e)}
                     />
                   ))}
                 </div>
@@ -416,6 +420,7 @@ export default function FileCommandesPage() {
       </div>
 
       {bonExp && <BonLivraisonModal exp={bonExp} open onClose={() => setBonExp(null)} />}
+      {aProgrammer && <ProgrammerLivraisonModal exp={aProgrammer} onClose={() => setAProgrammer(null)} />}
     </div>
   );
 }
@@ -474,10 +479,14 @@ function ExpeditionRow({
   exp,
   showBon,
   onShowBon,
+  peutProgrammer,
+  onProgrammer,
 }: {
   exp: Expedition;
   showBon: boolean;
   onShowBon: () => void;
+  peutProgrammer: boolean;
+  onProgrammer: () => void;
 }) {
   return (
     <article className="card card-hover relative overflow-hidden py-3 pl-5 pr-4">
@@ -494,6 +503,11 @@ function ExpeditionRow({
             )}
             {exp.modeLivraison === "interne" && (
               <span className="rounded bg-brand-100 px-1.5 py-0.5 text-xs font-medium text-brand-800">Livraison interne</span>
+            )}
+            {exp.attenteMotif && (
+              <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-medium text-amber-800">
+                <Hourglass className="h-3 w-3" />{exp.attenteLibelle || "En attente de programmation"}
+              </span>
             )}
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-slate-500">
@@ -522,6 +536,13 @@ function ExpeditionRow({
                 {formatDuree(exp.dureeService)}
               </span>
             )}
+            {exp.contactTel && (
+              <span className="inline-flex items-center gap-1.5">
+                <Phone className="h-3.5 w-3.5" />
+                {exp.contactNom ? `${exp.contactNom} · ` : ""}
+                <a href={`tel:${exp.contactTel.replace(/[^\d+]/g, "")}`} className="num text-brand-700 hover:underline">{exp.contactTel}</a>
+              </span>
+            )}
             <span>
               Créée à <span className="num">{formatTime(exp.t0)}</span>
               {exp.nomActeurCommercial ? ` par ${exp.nomActeurCommercial}` : ""}
@@ -548,6 +569,12 @@ function ExpeditionRow({
               <Camera className="h-3.5 w-3.5 text-slate-500" />
               Photos ({exp.nbPhotosChargement ?? 0})
             </a>
+          )}
+          {exp.attenteMotif && peutProgrammer && (
+            <button type="button" onClick={onProgrammer} className="btn-primary px-2.5 py-1.5 text-[13px]" title="Donner une date à cette livraison">
+              <CalendarClock className="h-3.5 w-3.5" />
+              Programmer
+            </button>
           )}
           {showBon && (
             <div className="flex items-center gap-2 max-sm:ml-auto">

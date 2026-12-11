@@ -12,6 +12,7 @@ import {
   Globe,
   CalendarClock,
   Siren,
+  Hourglass,
   XCircle,
   Database,
   History,
@@ -23,7 +24,7 @@ import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
 import { Modal } from "@/components/Modal";
 import { MAGASINS, findMagasin, type Magasin } from "@/types/magasins";
-import type { CreateCommandeInput, CreateCommandeResult, ModeLivraison } from "@/types/domain";
+import { MOTIFS_ATTENTE, type CreateCommandeInput, type CreateCommandeResult, type ModeLivraison, type MotifAttente } from "@/types/domain";
 import { cn } from "@/lib/cn";
 import { calculerDatePrevueLocale, formatDateLisible } from "@/lib/flotte";
 import { ajouterCmd, cleCmd } from "@/lib/commandes";
@@ -46,7 +47,12 @@ export default function NouvelleDemandePage() {
   const qc = useQueryClient();
 
   const [modeLivraison, setModeLivraison] = useState<ModeLivraison>("externe");
-  const [urgent, setUrgent] = useState(false); // livraison interne le jour même
+  // Livraison interne : quand ? « auto » = règle habituelle (J+1 / J+2), « jour_meme » = urgent, ou un motif d'attente (non programmée)
+  const [planif, setPlanif] = useState<"auto" | "jour_meme" | MotifAttente>("auto");
+  const urgent = planif === "jour_meme";
+  const attenteMotif: MotifAttente | undefined = planif === "auto" || planif === "jour_meme" ? undefined : planif;
+  const [contactNom, setContactNom] = useState("");   // contact du client sur place (livraison interne)
+  const [contactTel, setContactTel] = useState("");
   const [commandes, setCommandes] = useState<string[]>([]); // N° de commande à livrer (un ou plusieurs)
   const [saisieCmd, setSaisieCmd] = useState("");
   const [erreurCmd, setErreurCmd] = useState("");
@@ -57,8 +63,8 @@ export default function NouvelleDemandePage() {
 
   // Date prévue calculée auto si mode interne (preview client-side)
   const datePrevue = useMemo(
-    () => (modeLivraison === "interne" ? (urgent ? new Date().toISOString().slice(0, 10) : calculerDatePrevueLocale()) : null),
-    [modeLivraison, urgent],
+    () => (modeLivraison === "interne" && !attenteMotif ? (urgent ? new Date().toISOString().slice(0, 10) : calculerDatePrevueLocale()) : null),
+    [modeLivraison, urgent, attenteMotif],
   );
 
   // Vérification que le client est dans la whitelist livraison interne
@@ -145,7 +151,8 @@ export default function NouvelleDemandePage() {
       setErreurCmd("");
       setClient("");
       setSelectedMagIds(new Set());
-      setUrgent(false); // l'urgence ne se reporte jamais sur la commande suivante
+      setPlanif("auto"); // l'urgence et l'attente ne se reportent jamais sur la commande suivante
+      setContactNom(""); setContactTel(""); // le contact est propre à cette livraison
       // On garde modeLivraison tel quel — souvent l'utilisateur enchaîne plusieurs commandes du même type
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur inconnue"),
@@ -191,6 +198,11 @@ export default function NouvelleDemandePage() {
       toast.error("Coche au moins un magasin de livraison.");
       return;
     }
+    // En mode interne, le contact du client (téléphone) est obligatoire : le responsable des chauffeurs et le chauffeur en ont besoin
+    if (modeLivraison === "interne" && contactTel.replace(/\D/g, "").length < 8) {
+      toast.error("En livraison interne, indique le numéro de téléphone du contact du client (8 chiffres au moins).");
+      return;
+    }
     // En mode interne, le client est obligatoire (vérification whitelist)
     if (modeLivraison === "interne" && !clientTrimmed) {
       toast.error("En livraison interne, le nom du client est obligatoire (whitelist).");
@@ -219,6 +231,9 @@ export default function NouvelleDemandePage() {
       commercialNom: user.nom,
       modeLivraison,
       urgent: modeLivraison === "interne" && urgent ? true : undefined,
+      attenteMotif: modeLivraison === "interne" ? attenteMotif : undefined,
+      contactNom: modeLivraison === "interne" ? contactNom.trim() || undefined : undefined,
+      contactTel: modeLivraison === "interne" ? contactTel.trim() : undefined,
       expeditions: selectedMagasins.map((mag) => ({
         zone: mag.label,
         magasinId: mag.id,
@@ -261,12 +276,18 @@ export default function NouvelleDemandePage() {
                   Livraison prévue : <strong>{formatDateLisible(datePrevue)}</strong>
                 </span>
               )}
+              {modeLivraison === "interne" && attenteMotif && (
+                <span className="text-xs text-amber-700 inline-flex items-center gap-1">
+                  <Hourglass className="h-3.5 w-3.5" />
+                  Non programmée : <strong>en attente</strong>
+                </span>
+              )}
             </div>
             <div className="grid grid-cols-2 gap-2">
               <ModeCard
                 value="externe"
                 selected={modeLivraison === "externe"}
-                onSelect={() => { setModeLivraison("externe"); setUrgent(false); }}
+                onSelect={() => { setModeLivraison("externe"); setPlanif("auto"); }}
                 icon={<Globe className="h-5 w-5" />}
                 title="Externe"
                 desc="Transporteur ou véhicule du client"
@@ -281,29 +302,55 @@ export default function NouvelleDemandePage() {
               />
             </div>
             {modeLivraison === "interne" && (
-              <button
-                type="button"
-                onClick={() => setUrgent((u) => !u)}
-                aria-pressed={urgent}
-                className={cn(
-                  "w-full flex items-center gap-3 rounded-lg border-2 px-3 py-2.5 text-left transition-all",
-                  urgent
-                    ? "border-red-500 bg-red-50 ring-2 ring-red-200"
-                    : "border-dashed border-slate-300 bg-white hover:border-red-300 hover:bg-red-50/40",
+              <fieldset className="space-y-2">
+                <legend className="label">Quand livrer ?</legend>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <ChoixPlanif
+                    selected={planif === "auto"}
+                    onSelect={() => setPlanif("auto")}
+                    icon={<CalendarClock className="h-5 w-5" />}
+                    title="Date habituelle"
+                    desc="Avant 16 h : lendemain ouvrable. Après 16 h : surlendemain."
+                  />
+                  <ChoixPlanif
+                    selected={planif === "jour_meme"}
+                    onSelect={() => setPlanif("jour_meme")}
+                    icon={<Siren className="h-5 w-5" />}
+                    title="Le jour même (urgent)"
+                    desc="Date prévue = aujourd'hui. Le responsable des chauffeurs est alerté sur le Chat."
+                    tone="rouge"
+                  />
+                  {MOTIFS_ATTENTE.map((mo) => (
+                    <ChoixPlanif
+                      key={mo.value}
+                      selected={planif === mo.value}
+                      onSelect={() => setPlanif(mo.value)}
+                      icon={<Hourglass className="h-5 w-5" />}
+                      title={mo.label}
+                      desc="Pas de date automatique : la livraison attend d'être programmée."
+                      tone="ambre"
+                    />
+                  ))}
+                </div>
+                {attenteMotif && (
+                  <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                    La livraison restera « en attente de programmation » jusqu'à ce que tu la programmes (depuis la file des expéditions) ou que le responsable des chauffeurs la place sur un jour.
+                  </p>
                 )}
-              >
-                <Siren className={cn("h-5 w-5 shrink-0", urgent ? "text-red-600" : "text-slate-400")} />
-                <span className="min-w-0">
-                  <span className={cn("block text-sm font-semibold", urgent ? "text-red-700" : "text-slate-800")}>
-                    {urgent ? "Livraison urgente : le jour même" : "Livraison urgente, le jour même ?"}
-                  </span>
-                  <span className="block text-xs text-slate-500">
-                    {urgent
-                      ? "Date prévue = aujourd'hui. Le responsable des chauffeurs est alerté sur le Chat."
-                      : "À n'utiliser que si le client doit être livré aujourd'hui (flotte DMC)."}
-                  </span>
-                </span>
-              </button>
+              </fieldset>
+            )}
+            {modeLivraison === "interne" && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="contactNom" className="label">Contact du client sur place</label>
+                  <input id="contactNom" type="text" value={contactNom} onChange={(e) => setContactNom(e.target.value)} placeholder="Nom (facultatif)" autoComplete="off" className="input" />
+                </div>
+                <div>
+                  <label htmlFor="contactTel" className="label">Téléphone du contact <span className="text-red-500">*</span></label>
+                  <input id="contactTel" type="tel" inputMode="tel" value={contactTel} onChange={(e) => setContactTel(e.target.value)} placeholder="77 000 00 00" autoComplete="off" className="input" />
+                </div>
+                <p className="sm:col-span-2 text-xs text-slate-500">Ce contact est transmis au responsable des chauffeurs et au chauffeur, qui l'appelle à l'approche de la livraison.</p>
+              </div>
             )}
           </div>
 
@@ -836,10 +883,37 @@ function DemandeCreeeModal({
                   Prévue : <strong>{formatDateLisible(exp.dateLivraisonPrevue)}</strong>
                 </div>
               )}
+              {exp.attenteLibelle && (
+                <div className="text-xs text-amber-700 mt-1 inline-flex items-center gap-1">
+                  <Hourglass className="h-3 w-3" />
+                  <strong>{exp.attenteLibelle}</strong> : à programmer
+                </div>
+              )}
             </div>
           ))}
         </div>
       </div>
     </Modal>
+  );
+}
+
+
+function ChoixPlanif({ selected, onSelect, icon, title, desc, tone }: {
+  selected: boolean; onSelect: () => void; icon: React.ReactNode; title: string; desc: string; tone?: "rouge" | "ambre";
+}) {
+  const actif = tone === "rouge" ? "border-red-500 bg-red-50 ring-2 ring-red-200" : tone === "ambre" ? "border-amber-500 bg-amber-50 ring-2 ring-amber-200" : "border-brand-700 bg-brand-50 ring-2 ring-brand-200";
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={cn("flex items-start gap-3 rounded-lg border-2 px-3 py-2.5 text-left transition-all", selected ? actif : "border-slate-200 bg-white hover:border-slate-300")}
+    >
+      <span className={cn("mt-0.5 shrink-0", selected ? (tone === "rouge" ? "text-red-600" : tone === "ambre" ? "text-amber-600" : "text-brand-700") : "text-slate-400")}>{icon}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-slate-900">{title}</span>
+        <span className="block text-xs text-slate-500">{desc}</span>
+      </span>
+    </button>
   );
 }

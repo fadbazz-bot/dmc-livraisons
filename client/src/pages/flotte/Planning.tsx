@@ -4,7 +4,7 @@ import {
   DndContext, DragOverlay, PointerSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
   type DragEndEvent, type DragStartEvent,
 } from "@dnd-kit/core";
-import { ChevronLeft, ChevronRight, GripVertical, Pencil, Search, Truck, User, Ban, CheckCircle2, Users, CalendarDays, Workflow } from "lucide-react";
+import { ChevronLeft, ChevronRight, GripVertical, Pencil, Search, Truck, User, Ban, CheckCircle2, Users, CalendarDays, Workflow, Hourglass, Phone } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { ChauffeurFlotte, LivraisonFlotte } from "@/types/domain";
 import { FlotteLayout } from "@/components/FlotteLayout";
@@ -28,7 +28,7 @@ import { useAuth } from "@/lib/auth";
  */
 
 type Mode = "chauffeur" | "jour" | "etape";
-type Etape = "aattribuer" | "attribuee" | "validee" | "sortie" | "livree";
+type Etape = "attente" | "aattribuer" | "attribuee" | "validee" | "sortie" | "livree";
 
 const MODES: { value: Mode; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { value: "chauffeur", label: "Par chauffeur", icon: Users },
@@ -41,6 +41,8 @@ const ajouter = (dateIso: string, n: number) => iso(new Date(new Date(dateIso + 
 const court = (dateIso: string) =>
   new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" }).format(new Date(dateIso + "T00:00:00Z"));
 
+const LIBELLE_ATTENTE_COURT: Record<string, string> = { transfert: "Transfert", procuration: "Procuration", feu_vert: "Feu vert client" };
+
 interface Colonne {
   id: string;
   titre: string;
@@ -49,11 +51,14 @@ interface Colonne {
   tone?: "alerte" | "ok" | "neutre" | "rouge";
   /** Pas de dépôt possible (ex. « En retard ») */
   ferme?: boolean;
+  /** Message affiché quand on dépose quand même ici */
+  messageRefus?: string;
 }
 
 function etapeDe(l: LivraisonFlotte): Etape {
   if (l.etat === "livre" || l.etat === "partiel" || l.etat === "recupere") return "livree";
   if (l.tSortieSite) return "sortie";
+  if (l.attenteMotif) return "attente";   // non programmée : pas de date, donc pas d'attribution possible
   if (l.attributionValidee) return "validee";
   if (l.chauffeurId) return "attribuee";
   return "aattribuer";
@@ -106,7 +111,7 @@ export default function PlanningPage() {
     const tri = (a: LivraisonFlotte, b: LivraisonFlotte) =>
       Number(!!b.urgent) - Number(!!a.urgent) || String(a.t0).localeCompare(String(b.t0));
     if (mode === "chauffeur") {
-      const duJour = visibles.filter((l) => l.etat === "en_attente" && l.dateLivraisonPrevue && (l.dateLivraisonPrevue === jour || (jour === today && l.dateLivraisonPrevue < today)));
+      const duJour = visibles.filter((l) => l.etat === "en_attente" && !l.attenteMotif && l.dateLivraisonPrevue && (l.dateLivraisonPrevue === jour || (jour === today && l.dateLivraisonPrevue < today)));
       const cols: Colonne[] = [{ id: "ch:", titre: "À attribuer", items: duJour.filter((l) => !l.chauffeurId).sort(tri), tone: "alerte" }];
       chauffeurs.forEach((c) => {
         const items = duJour.filter((l) => l.chauffeurId === c.id).sort(tri);
@@ -119,7 +124,10 @@ export default function PlanningPage() {
     }
     if (mode === "jour") {
       const attendue = visibles.filter((l) => l.etat === "en_attente" && l.dateLivraisonPrevue);
-      const cols: Colonne[] = [{ id: "j:retard", titre: "En retard", items: attendue.filter((l) => l.dateLivraisonPrevue! < today).sort(tri), tone: "rouge", ferme: true }];
+      const cols: Colonne[] = [
+        { id: "j:attente", titre: "En attente de programmation", sous: "transfert, procuration, feu vert : glisse sur un jour", items: visibles.filter((l) => l.etat === "en_attente" && l.attenteMotif).sort(tri), tone: "alerte", ferme: true, messageRefus: "Une livraison se met en attente à la saisie de la demande (le commercial choisit le motif). Ici, on la programme en la glissant sur un jour." },
+        { id: "j:retard", titre: "En retard", items: attendue.filter((l) => l.dateLivraisonPrevue! < today).sort(tri), tone: "rouge", ferme: true },
+      ];
       for (let i = 0; i < 7; i++) {
         const d = ajouter(debutSemaine, i);
         cols.push({ id: `j:${d}`, titre: court(d), sous: libelleJour(d, today), items: attendue.filter((l) => l.dateLivraisonPrevue === d).sort(tri), tone: d === today ? "ok" : "neutre" });
@@ -128,6 +136,7 @@ export default function PlanningPage() {
     }
     const par = (e: Etape) => visibles.filter((l) => etapeDe(l) === e).sort(tri);
     return [
+      { id: "e:attente", titre: "En attente", sous: "à programmer d'abord", items: par("attente"), tone: "alerte", ferme: true, messageRefus: "Programme-la d'abord sur un jour (vue « Par jour »)." },
       { id: "e:aattribuer", titre: "À attribuer", items: par("aattribuer"), tone: "alerte" },
       { id: "e:attribuee", titre: "Attribuée", sous: "à valider", items: par("attribuee") },
       { id: "e:validee", titre: "Validée", sous: "verrouillée", items: par("validee"), tone: "ok" },
@@ -166,7 +175,7 @@ export default function PlanningPage() {
     return executer(l, { attributionValidee: v }, () => api.flotteLivraisons.assignChauffeur({ expId: l.id, valider: v }), v ? "valide" : "drop");
   };
   const replanifier = (l: LivraisonFlotte, date: string) =>
-    executer(l, { dateLivraisonPrevue: date, attributionValidee: false }, () =>
+    executer(l, { dateLivraisonPrevue: date, attributionValidee: false, attenteMotif: "", attenteLibelle: "" }, () =>
       api.flotteLivraisons.replanifier({ expId: l.id, date, acteurEmail: user?.email, acteurNom: user?.nom }),
     );
   const livrer = (l: LivraisonFlotte) =>
@@ -180,7 +189,8 @@ export default function PlanningPage() {
 
   /** Règle d'acceptation d'une carte dans une colonne (renvoie un message si refus). */
   function refus(l: LivraisonFlotte, col: Colonne): string | null {
-    if (col.ferme) return "Une livraison en retard se replanifie, elle ne se déplace pas ici.";
+    if (col.ferme) return col.messageRefus ?? "Une livraison en retard se replanifie, elle ne se déplace pas ici.";
+    if (l.attenteMotif && mode !== "jour") return "Cette livraison est en attente de programmation : glisse-la d'abord sur un jour (vue « Par jour »).";
     if (mode === "chauffeur") {
       if (l.tSortieSite) return "Cette livraison est déjà sortie du site.";
       return null;
@@ -230,6 +240,7 @@ export default function PlanningPage() {
   }
 
   const total = visibles.filter((l) => l.etat === "en_attente").length;
+  const nbEnAttente = visibles.filter((l) => l.etat === "en_attente" && l.attenteMotif).length;
   const nbJourChauffeur = colonnes.reduce((n, c) => n + c.items.length, 0);
 
   return (
@@ -285,7 +296,7 @@ export default function PlanningPage() {
 
         <p className="text-xs text-slate-500">
           {mode === "chauffeur" && "Glisse une livraison sur un chauffeur pour l'attribuer ; Valider la verrouille. Une carte validée ne se déplace plus (déverrouille-la d'abord)."}
-          {mode === "jour" && "Glisse une livraison sur un autre jour pour la replanifier : l'attribution est alors à revalider."}
+          {mode === "jour" && "Glisse une livraison sur un autre jour pour la replanifier : l'attribution est alors à revalider. Une livraison « en attente » se programme en la glissant sur son jour."}
           {mode === "etape" && "Fais avancer les livraisons d'étape en étape. La sortie du site est validée par le poste de garde."}
         </p>
 
@@ -318,6 +329,12 @@ export default function PlanningPage() {
               {actif ? <CarteKanban l={actif} today={today} afficherDate={mode !== "jour"} overlay deplacable /> : null}
             </DragOverlay>
           </DndContext>
+        )}
+        {mode === "chauffeur" && !isLoading && nbEnAttente > 0 && (
+          <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+            <Hourglass className="mr-1 inline h-3.5 w-3.5" />
+            {nbEnAttente} livraison(s) en attente de programmation (transfert, procuration ou feu vert du client) : elles n'ont pas de date. Programme-les dans la vue « Par jour » pour pouvoir les attribuer.
+          </p>
         )}
         {mode === "chauffeur" && !isLoading && nbJourChauffeur === 0 && (
           <p className="text-center text-sm text-slate-500">Aucune livraison prévue le {court(jour)}. Change de jour avec les flèches.</p>
@@ -441,6 +458,7 @@ function CarteKanban({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="num text-[11px] font-medium text-slate-600">{l.numCmdNav || "—"}</span>
             {l.urgent && <UrgentBadge />}
+            {l.attenteMotif && <span className="inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 py-0.5 text-[10px] font-semibold text-amber-800" title={l.attenteLibelle}><Hourglass className="h-3 w-3" />{LIBELLE_ATTENTE_COURT[l.attenteMotif] ?? "En attente"}</span>}
             {sorti && <span className="inline-flex items-center gap-0.5 rounded bg-emerald-50 px-1 py-0.5 text-[10px] font-semibold text-emerald-700"><CheckCircle2 className="h-3 w-3" /> Sorti {l.heureSortieSite}</span>}
           </div>
           <div className="truncate text-sm font-semibold text-slate-900" title={l.nomClient}>{l.nomClient || "—"}</div>
@@ -450,8 +468,17 @@ function CarteKanban({
               {libelleJour(l.dateLivraisonPrevue, today)}
             </span>
           )}
+          {l.contactTel && (
+            <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-700" onPointerDown={(e) => e.stopPropagation()}>
+              <Phone className="h-3 w-3 shrink-0 text-slate-400" />
+              <span className="truncate">{l.contactNom ? `${l.contactNom} · ` : ""}</span>
+              <a href={`tel:${l.contactTel.replace(/[^\d+]/g, "")}`} className="num font-medium text-brand-700 hover:underline">{l.contactTel}</a>
+            </div>
+          )}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
-            {l.chauffeurId ? (
+            {l.attenteMotif ? (
+              <span className="font-semibold text-amber-700">À programmer</span>
+            ) : l.chauffeurId ? (
               <>
                 <span className="inline-flex items-center gap-1 text-slate-700"><User className="h-3 w-3 text-slate-400" />{l.chauffeurNom}</span>
                 <span className={cn("inline-flex items-center gap-1 num", l.chauffeurPlaque ? "text-slate-700" : "text-amber-700")}><Truck className="h-3 w-3 text-slate-400" />{l.chauffeurPlaque || "véhicule ?"}</span>
@@ -462,7 +489,7 @@ function CarteKanban({
           </div>
         </div>
         {/* Valider : à droite de la carte */}
-        {!overlay && (
+        {!overlay && !l.attenteMotif && (
           <div className="flex shrink-0 flex-col items-end gap-1.5" onPointerDown={(e) => e.stopPropagation()}>
             <BoutonValider compact validee={l.attributionValidee} onClick={() => onValider?.()} />
             <button type="button" onClick={() => onEdit?.()} aria-label="Modifier chauffeur et véhicule" title="Modifier chauffeur et véhicule" className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700">

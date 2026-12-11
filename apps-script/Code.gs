@@ -87,11 +87,27 @@ const COL_EXP = {
   EXP_PARENT_ID:36,       // si cette expédition est un reliquat né d'un chargement
                           // partiel, pointe vers l'expédition d'origine. Vide sinon.
   URGENT:37,              // TRUE = livraison interne jour même en urgence
+  ATTENTE_MOTIF:38,       // « transfert » | « procuration » | « feu_vert » : livraison interne non programmée, en attente d'un déblocage
+                          // (pas de date prévue automatique ; le responsable des chauffeurs ou le commercial la programme ensuite)
+  CONTACT_NOM:39,         // contact sur place donné par le commercial (livraison interne)
+  CONTACT_TEL:40,         // téléphone de ce contact
 };
+
+/** Motifs pour lesquels une livraison interne n'est pas planifiée automatiquement (J+1 / J+2). */
+const ATTENTE_MOTIFS = {
+  transfert:   "En attente de transfert",
+  procuration: "En attente de procuration",
+  feu_vert:    "En attente du feu vert du client",
+};
+function attenteMotifDe_(e) {
+  const m = String((e && e.ATTENTE_MOTIF) || "").trim();
+  return ATTENTE_MOTIFS[m] ? m : "";
+}
 
 // Colonnes UTILISATEURS
 // A=ID | B=Email | C=Nom | D=Role | E=Site | F=Zone | G=Actif | H=PIN | I=ChatUserId | J=SuperviseurFlotte
-const COL_USR = { ID:1, EMAIL:2, NOM:3, ROLE:4, SITE:5, ZONE:6, ACTIF:7, PIN:8, CHAT_USER_ID:9, SUPERVISEUR_FLOTTE:10 };
+const COL_USR = { ID:1, EMAIL:2, NOM:3, ROLE:4, SITE:5, ZONE:6, ACTIF:7, PIN:8, CHAT_USER_ID:9, SUPERVISEUR_FLOTTE:10,
+  NIVEAU_FLOTTE:11 };   // responsable des chauffeurs : « simple » (planning + attribution) ou « complet » (vide = complet)
 
 // Colonnes MOTIFS_RETARD
 const COL_MOT = { ID:1, LIBELLE:2, CATEGORIE:3, ACTIF:4 };
@@ -334,6 +350,10 @@ function handleRequest(e) {
       "updateSuiviLivraison":   () => updateSuiviLivraison(params),
       "assignChauffeurLivraison":() => assignChauffeurLivraison(params),
       "replanifierLivraison":    () => replanifierLivraison(params),
+      "programmerLivraison":     () => programmerLivraison(params),
+      "getMonAccesFlotte":       () => getMonAccesFlotte(params),
+      "getVuesFlotteSimple":     () => getVuesFlotteSimple(),
+      "setVuesFlotteSimple":     () => setVuesFlotteSimple(params),
       "getKpiFlotte":           () => getKpiFlotte(params),
       // ── Chauffeur : suivi GPS, missions, preuves de livraison ───────────────
       "gps":                    () => gpsRecevoir(params),
@@ -822,9 +842,11 @@ function googleLogin(params) {
     return { error: "Votre compte " + email + " n'est pas autorisé. Contactez l'administrateur." };
   }
 
+  const acces = accesFlotteDe_(user);
   return {
     id: user.ID, email: user.EMAIL, nom: user.NOM,
-    role: user.ROLE, site: user.SITE, zone: user.ZONE
+    role: user.ROLE, site: user.SITE, zone: user.ZONE,
+    niveauFlotte: acces.niveau, vuesFlotte: acces.vues
   };
 }
 
@@ -886,6 +908,8 @@ function getAllUtilisateurs() {
     pin: ROLES_PIN.indexOf(u.ROLE) !== -1 ? String(u.PIN || "") : undefined,
     // Flag superviseur flotte (visible pour les commerciaux uniquement)
     superviseurFlotte: u.SUPERVISEUR_FLOTTE === true || String(u.SUPERVISEUR_FLOTTE).toUpperCase() === "TRUE" || String(u.SUPERVISEUR_FLOTTE).toUpperCase() === "VRAI",
+    // Responsable des chauffeurs : « simple » ou « complet » (vide pour les autres rôles)
+    niveauFlotte: u.ROLE === "chef_flotte" ? niveauFlotteDe_(u) : undefined,
   }));
 }
 
@@ -896,6 +920,7 @@ function addUser(params) {
   const { email, nom, site, zone, pin, superviseurFlotte } = params;
   const role = params.role === "controleur" ? "coordinateur" : params.role;
   if (!email || !nom || !role) throw new Error("Email, nom et rôle requis");
+  const niveauFlotte = niveauFlotteSaisi_(params.niveauFlotte);
   if (!email.toLowerCase().endsWith("@dmcsen.com")) throw new Error("Seuls les emails @dmcsen.com sont autorisés");
   const sh = getSheet("UTILISATEURS");
   const existing = sheetToObjects(sh, COL_USR).find(u => u.EMAIL.toLowerCase() === email.toLowerCase());
@@ -909,8 +934,23 @@ function addUser(params) {
     pinValue,                      // PIN (chef_poste)
     "",                            // ChatUserId
     supFlotte,                     // SuperviseurFlotte (commercial)
+    role === "chef_flotte" ? niveauFlotte : "",   // NiveauFlotte (responsable des chauffeurs)
   ]);
+  if (role === "chef_flotte") ensureEnteteUsr_(COL_USR.NIVEAU_FLOTTE, "NiveauFlotte");
   return { ok: true };
+}
+
+/** « simple » ou « complet » (défaut : complet, le comportement d'origine). */
+function niveauFlotteSaisi_(v) {
+  const n = String(v === undefined || v === null || v === "" ? "complet" : v).trim().toLowerCase();
+  if (n !== "simple" && n !== "complet") throw new Error("Niveau de visibilité inconnu : " + v);
+  return n;
+}
+function ensureEnteteUsr_(colIdx, libelle) {
+  try {
+    const cell = getSheet("UTILISATEURS").getRange(1, colIdx);
+    if (!cell.getValue()) cell.setValue(libelle);
+  } catch (e) {}
 }
 
 /**
@@ -936,6 +976,11 @@ function updateUser(params) {
     sh.getRange(row, COL_USR.SUPERVISEUR_FLOTTE).setValue(
       superviseurFlotte === true || superviseurFlotte === "true" || superviseurFlotte === "TRUE"
     );
+  }
+  if (params.niveauFlotte !== undefined) {
+    ensureEnteteUsr_(COL_USR.NIVEAU_FLOTTE, "NiveauFlotte");
+    sh.getRange(row, COL_USR.NIVEAU_FLOTTE).setValue(niveauFlotteSaisi_(params.niveauFlotte));
+    try { CacheService.getScriptCache().remove("su_" + String(email || sh.getRange(row, COL_USR.EMAIL).getValue()).toLowerCase()); } catch (e) {}
   }
   return { ok: true };
 }
@@ -1181,13 +1226,24 @@ function createCommande(params) {
   const numCmdNav = saisieCmd.nums.join(" / ");
 
   const mode = (modeLivraison === "interne") ? "interne" : "externe";
-  // Urgence jour même : réservée à la flotte DMC (mode interne)
-  const urgent = mode === "interne" && (params.urgent === true || String(params.urgent) === "true");
-  // Date prévue auto pour les livraisons internes (selon règles métier DMC) ; urgence = aujourd'hui
+  // Livraison interne : le commercial choisit « jour même », « en attente » (transfert, procuration, feu vert du client)
+  // ou rien (date automatique J+1 / J+2). Une livraison en attente n'a pas de date prévue : elle attend d'être programmée.
+  const attenteMotif = mode === "interne" ? String(params.attenteMotif || "").trim() : "";
+  if (attenteMotif && !ATTENTE_MOTIFS[attenteMotif]) throw new Error("Motif d'attente inconnu : " + attenteMotif);
+  // Urgence jour même : réservée à la flotte DMC (mode interne), incompatible avec l'attente
+  const urgent = mode === "interne" && !attenteMotif && (params.urgent === true || String(params.urgent) === "true");
+  // Contact du client pour la livraison interne : visible du responsable des chauffeurs et du chauffeur
+  const contact = mode === "interne" ? contactLivraison_(params.contactNom, params.contactTel) : { nom: "", tel: "" };
+  // Date prévue auto pour les livraisons internes (selon règles métier DMC) ; urgence = aujourd'hui ; attente = aucune
   const datePrevue = mode === "interne"
-    ? (urgent ? Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM-dd") : calculerDateLivraisonPrevue(null))
+    ? (attenteMotif ? "" : (urgent ? Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM-dd") : calculerDateLivraisonPrevue(null)))
     : "";
   if (urgent) ensureEnteteExp_(COL_EXP.URGENT, "Urgent");
+  if (mode === "interne") {
+    ensureEnteteExp_(COL_EXP.ATTENTE_MOTIF, "AttenteMotif");
+    ensureEnteteExp_(COL_EXP.CONTACT_NOM, "ContactNom");
+    ensureEnteteExp_(COL_EXP.CONTACT_TEL, "ContactTel");
+  }
 
   const shCmd = getSheet("COMMANDES");
   const shExp = getSheet("EXPEDITIONS");
@@ -1223,9 +1279,15 @@ function createCommande(params) {
       numCmdNav || "", // NUM_CMD_NAV_LOCAL — copie initiale complète
       "",              // EXP_PARENT_ID — vide, ce n'est pas un reliquat
       urgent ? true : "", // URGENT
+      attenteMotif,       // ATTENTE_MOTIF
+      contact.nom,        // CONTACT_NOM
+      contact.tel,        // CONTACT_TEL
     ]);
     addEvenement(expId, "T0", commercialEmail, params.commercialNom || commercialEmail, t0,
-      "Instruction de préparation — " + (mode === "interne" ? `livraison interne ${urgent ? "URGENTE jour même" : "(prévue " + datePrevue + ")"}` : "livraison externe"));
+      "Instruction de préparation — " + (mode === "interne"
+        ? `livraison interne ${attenteMotif ? "NON PROGRAMMÉE (" + ATTENTE_MOTIFS[attenteMotif].toLowerCase() + ")" : urgent ? "URGENTE jour même" : "(prévue " + datePrevue + ")"}` +
+          (contact.tel ? " — contact : " + (contact.nom ? contact.nom + " " : "") + contact.tel : "")
+        : "livraison externe"));
     createdExps.push({
       id: expId,
       numExpedition: expId,
@@ -1237,6 +1299,10 @@ function createCommande(params) {
       modeLivraison: mode,
       dateLivraisonPrevue: datePrevue || null,
       urgent: urgent,
+      attenteMotif: attenteMotif,
+      attenteLibelle: attenteMotif ? ATTENTE_MOTIFS[attenteMotif] : "",
+      contactNom: contact.nom,
+      contactTel: contact.tel,
     });
 
     // Si livraison interne, créer une ligne dans SUIVI_LIVRAISON_INTERNE
@@ -1261,6 +1327,14 @@ function createCommande(params) {
 }
 
 /** Écrit l'en-tête d'une colonne ajoutée après coup (feuilles déjà en production). */
+/** Contact sur place d'une livraison interne : téléphone obligatoire (8 chiffres au moins), nom facultatif. */
+function contactLivraison_(nom, tel) {
+  const n = String(nom || "").replace(/\s+/g, " ").trim().substring(0, 80);
+  const t = String(tel || "").replace(/[^\d+ ().-]/g, "").replace(/\s+/g, " ").trim().substring(0, 30);
+  if (t.replace(/\D/g, "").length < 8) throw new Error("Livraison interne : indiquez le numéro de téléphone du contact du client (8 chiffres au moins)");
+  return { nom: n, tel: t };
+}
+
 function ensureEnteteExp_(colIdx, libelle) {
   try {
     const sh = getSheet("EXPEDITIONS");
@@ -1618,6 +1692,8 @@ function serializeExp(e) {
     // Champs module flotte interne
     modeLivraison: e.MODE_LIVRAISON || "externe",
     urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
+    attenteMotif: attenteMotifDe_(e), attenteLibelle: ATTENTE_MOTIFS[attenteMotifDe_(e)] || "",
+    contactNom: e.CONTACT_NOM || "", contactTel: e.CONTACT_TEL || "",
     dateLivraisonPrevue: e.DATE_LIVRAISON_PREVUE || null,
     chauffeurFlotteId: e.CHAUFFEUR_FLOTTE_ID || null,
     confirmeNav: e.CONFIRME_NAV === true || e.CONFIRME_NAV === "TRUE" || e.CONFIRME_NAV === "VRAI",
@@ -3921,6 +3997,9 @@ function createReliquatExpedition(expOrigine, cmd, commandesRestantes, ts) {
     numCmdNavReliquat,   // NUM_CMD_NAV_LOCAL
     expOrigine.ID,       // EXP_PARENT_ID — lien vers l'expédition d'origine
     expOrigine.URGENT ? true : "", // URGENT hérité
+    "",                            // ATTENTE_MOTIF : un reliquat est déjà programmé
+    expOrigine.CONTACT_NOM || "",  // le contact du client suit le reliquat
+    expOrigine.CONTACT_TEL || "",
   ]);
 
   addEvenement(
@@ -4616,11 +4695,12 @@ function notifyT0(cmdId, numCmdNav, nomClient, site, commercialEmail, commercial
     const responsableMention = exp.magasinEmail ? mention(exp.magasinEmail) : "";
     const clientLine = nomClient ? `\nClient : ${nomClient}` : "";
     const vehicule = exp.chauffeur ? `\nChauffeur prévu : ${exp.chauffeur}${exp.plaque ? " · " + exp.plaque : ""}` : "";
+    const attente = exp.attenteLibelle ? `\n⏳ Livraison interne non programmée : ${exp.attenteLibelle.toLowerCase()}` : "";
 
     sendChatMessage({
       text: `${exp.urgent ? "🚨 *URGENT JOUR MÊME* · " : ""}🚀 *Instruction de préparation* — *${exp.numExpedition}*\n` +
             `N° Commande : ${numCmdNav || "—"} · Site : ${site || "—"}${clientLine}` +
-            `\nMagasin : *${exp.magasinLabel || exp.zone}*${vehicule}` +
+            `\nMagasin : *${exp.magasinLabel || exp.zone}*${vehicule}${attente}` +
             `\nCommercial : ${commercialNom || commercialEmail}` +
             (responsableMention ? `\n📣 ${responsableMention}` : "")
     });
@@ -5595,6 +5675,8 @@ function getLivraisonsFlotte(params) {
       // Flotte
       modeLivraison: e.MODE_LIVRAISON,
       urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
+      attenteMotif: attenteMotifDe_(e), attenteLibelle: ATTENTE_MOTIFS[attenteMotifDe_(e)] || "",   // non programmée : pas de date prévue
+      contactNom: e.CONTACT_NOM ? String(e.CONTACT_NOM) : "", contactTel: e.CONTACT_TEL ? String(e.CONTACT_TEL) : "",   // contact donné par le commercial
       dateLivraisonPrevue: datePrevue,
       dateLivraisonReelle: dateReelle,
       conformite,                            // "ok" | "retard" | null (pas encore livré)
@@ -5717,6 +5799,10 @@ function assignChauffeurLivraison(params) {
   if (chauffeurId === undefined && valider === undefined && plaqueParam === undefined) {
     throw new Error("chauffeurId, plaque ou valider requis");
   }
+  // Une livraison en attente (transfert, procuration, feu vert) n'a pas de date : on la programme avant de l'attribuer
+  if (chauffeurId !== "" && attenteMotifExp_(expId)) {
+    throw new Error("Cette livraison est en attente de programmation (" + ATTENTE_MOTIFS[attenteMotifExp_(expId)].toLowerCase() + ") : programmez-la d'abord à une date, puis attribuez le chauffeur.");
+  }
 
   const { sh: shSuivi, row } = getOrCreateSuiviRow_(expId);
   const C = COL_SUIVI_FLOTTE;
@@ -5781,21 +5867,87 @@ function replanifierLivraison(params) {
   if (!exp) throw new Error("Expédition introuvable");
   if (exp.MODE_LIVRAISON !== "interne") throw new Error("Seules les livraisons de la flotte interne se replanifient ici");
   const ancienne = toIsoDate_(exp.DATE_LIVRAISON_PREVUE);
-  if (ancienne === date) return { ok: true, inchange: true };
+  const attente = attenteMotifDe_(exp);
+  if (ancienne === date && !attente) return { ok: true, inchange: true };
 
   const sh = getSheet("EXPEDITIONS");
   const r = findRow(sh, COL_EXP.ID, expId);
   const cell = sh.getRange(r, COL_EXP.DATE_LIVRAISON_PREVUE);
   cell.setNumberFormat("@"); cell.setValue(date);
+  if (attente) sh.getRange(r, COL_EXP.ATTENTE_MOTIF).setValue("");   // programmée : elle n'est plus en attente
 
   const { sh: shSuivi, row } = getOrCreateSuiviRow_(expId);
   const c2 = shSuivi.getRange(row, COL_SUIVI_FLOTTE.DATE_PREVUE);
   c2.setNumberFormat("@"); c2.setValue(date);
   shSuivi.getRange(row, COL_SUIVI_FLOTTE.ATTRIBUTION_VALIDEE).setValue(false);
 
-  addEvenement(expId, "REPLANIFIEE", params.acteurEmail || "", params.acteurNom || "", now(),
-    "Livraison replanifiée : " + (ancienne || "—") + " → " + date);
+  addEvenement(expId, attente ? "PROGRAMMEE" : "REPLANIFIEE", params.acteurEmail || "", params.acteurNom || "", now(),
+    attente ? "Livraison programmée le " + date + " (levée de l'attente : " + ATTENTE_MOTIFS[attente].toLowerCase() + ")"
+            : "Livraison replanifiée : " + (ancienne || "—") + " → " + date);
   return { ok: true };
+}
+
+/** Motif d'attente d'une expédition (« transfert » | « procuration » | « feu_vert »), vide si programmée. */
+function attenteMotifExp_(expId) {
+  const sh = getSheet("EXPEDITIONS");
+  const r = findRow(sh, COL_EXP.ID, expId);
+  if (r < 0 || sh.getLastColumn() < COL_EXP.ATTENTE_MOTIF) return "";
+  const m = String(sh.getRange(r, COL_EXP.ATTENTE_MOTIF).getValue() || "").trim();
+  return ATTENTE_MOTIFS[m] ? m : "";
+}
+
+/**
+ * Programme une livraison interne qui était « en attente » (transfert, procuration, feu vert du client levé).
+ * Le commercial qui l'a saisie, le responsable des chauffeurs, le coordinateur et l'admin peuvent le faire.
+ *   - params.date  : date choisie (AAAA-MM-JJ) ;
+ *   - params.urgent : « jour même » ;
+ *   - sinon : règle habituelle (avant 16 h → J+1 ouvrable, après 16 h → J+2).
+ * Le responsable des chauffeurs est prévenu (alerte).
+ */
+function programmerLivraison(params) {
+  const expId = params.expId;
+  if (!expId) throw new Error("expId requis");
+  const u = ncUser_(params.acteurEmail);
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  let date, exp, urgent;
+  try {
+    exp = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).find(function(e) { return e.ID === expId; });
+    if (!exp) throw new Error("Expédition introuvable");
+    if (exp.MODE_LIVRAISON !== "interne") throw new Error("Seules les livraisons internes se programment ici");
+    const attente = attenteMotifDe_(exp);
+    if (!attente) throw new Error("Cette livraison n'est pas en attente de programmation");
+    const cmd = getCmdsCache()[exp.CMD_ID] || {};
+    const estSien = String(cmd.COMMERCIAL_EMAIL || "").toLowerCase() === String(u.EMAIL || "").toLowerCase();
+    if (["admin", "chef_flotte", "coordinateur"].indexOf(u.ROLE) === -1 && !(u.ROLE === "commercial" && estSien)) {
+      throw new Error("Seul le commercial qui a saisi la demande, le responsable des chauffeurs ou l'administrateur peut la programmer");
+    }
+    urgent = params.urgent === true || String(params.urgent) === "true";
+    if (params.date) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(params.date))) throw new Error("Date invalide (AAAA-MM-JJ)");
+      date = String(params.date);
+      if (date < dakarJour_()) throw new Error("On ne programme pas une livraison dans le passé");
+      urgent = false;
+    } else {
+      date = urgent ? dakarJour_() : calculerDateLivraisonPrevue(null);
+    }
+    const sh = getSheet("EXPEDITIONS");
+    const r = findRow(sh, COL_EXP.ID, expId);
+    const cell = sh.getRange(r, COL_EXP.DATE_LIVRAISON_PREVUE); cell.setNumberFormat("@"); cell.setValue(date);
+    sh.getRange(r, COL_EXP.ATTENTE_MOTIF).setValue("");
+    if (urgent) { ensureEnteteExp_(COL_EXP.URGENT, "Urgent"); sh.getRange(r, COL_EXP.URGENT).setValue(true); }
+    const { sh: shSuivi, row } = getOrCreateSuiviRow_(expId);
+    const c2 = shSuivi.getRange(row, COL_SUIVI_FLOTTE.DATE_PREVUE); c2.setNumberFormat("@"); c2.setValue(date);
+    shSuivi.getRange(row, COL_SUIVI_FLOTTE.ATTRIBUTION_VALIDEE).setValue(false);
+    addEvenement(expId, "PROGRAMMEE", u.EMAIL || "", u.NOM || "", now(),
+      "Livraison programmée " + (urgent ? "le jour même" : "le " + date) + " (levée de l'attente : " + ATTENTE_MOTIFS[attente].toLowerCase() + ")");
+  } finally { lock.releaseLock(); }
+  try {
+    const cm = getCmdsCache()[exp.CMD_ID] || {};
+    alerteFlotte_("prog_" + expId + "_" + date, "PROGRAMMATION", "Livraison à attribuer — " + (cm.NOM_CLIENT || ""),
+      (cm.NOM_CLIENT || "Livraison") + " (commande " + (exp.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "") + ") est programmée " + (urgent ? "AUJOURD'HUI" : "le " + date.split("-").reverse().join("/")) + " : merci d'attribuer un chauffeur.",
+      { expId: expId, page: "#/flotte/planning", ttl: 3600 });
+  } catch (e) { console.error("alerte programmation : " + e.message); }
+  return { ok: true, date: date, urgent: urgent };
 }
 
 /**
@@ -6374,8 +6526,11 @@ function chauffeurMissionVue_(e, cmd, suivi, mis, client) {
   const pt = pointClient_(client);
   return {
     expId: e.ID, numCmd: e.NUM_CMD_NAV_LOCAL || cmd.NUM_CMD_NAV || "", client: cmd.NOM_CLIENT || "",
-    adresse: client ? String(client.LIEU_LIVRAISON || "") : "", contact: client ? String(client.CONTACT || "") : "",
-    telephone: client ? String(client.TELEPHONE || "") : "", commentaireClient: client ? String(client.COMMENTAIRE || "") : "",
+    adresse: client ? String(client.LIEU_LIVRAISON || "") : "",
+    // Contact de CETTE livraison (donné par le commercial) ; à défaut, celui de la fiche client
+    contact: e.CONTACT_NOM ? String(e.CONTACT_NOM) : (client ? String(client.CONTACT || "") : ""),
+    telephone: e.CONTACT_TEL ? String(e.CONTACT_TEL) : (client ? String(client.TELEPHONE || "") : ""),
+    contactDonneParCommercial: !!e.CONTACT_TEL, commentaireClient: client ? String(client.COMMENTAIRE || "") : "",
     demandeDecharge: !!(client && (client.DEMANDE_DECHARG === true || String(client.DEMANDE_DECHARG).toLowerCase() === "oui")),
     datePrevue: toIsoDate_(e.DATE_LIVRAISON_PREVUE), urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
     typeMouvement: (suivi && suivi.TYPE_MOUVEMENT) || "livraison", commentaire: (suivi && suivi.COMMENTAIRE) || "",
@@ -6866,7 +7021,7 @@ function destinatairesFlotte_() {
 
 const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG: "🐢", HORS_ZONE: "📍", BATTERIE: "🔋", JOURNEE_NON_DEMARREE: "⏰",
   VEHICULE: "🚧", ENTRETIEN: "🔧", RESERVE: "⚠️", AVIS_NEGATIF: "😟", KM_INCOHERENT: "🔢",
-  ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣", ATELIER: "🔧", RETOUR: "↩️", LIVRAISON_PARTIELLE: "📦" };
+  PROGRAMMATION: "🗓️", ACCIDENT: "🚨", SURCHARGE: "⚖️", PROPRETE: "🧽", KM_ECART: "🧮", DOCUMENT: "📄", CARBURANT: "🛢️", CHECKLIST: "🧰", RDV: "📅", RECLAMATION: "📣", ATELIER: "🔧", RETOUR: "↩️", LIVRAISON_PARTIELLE: "📦" };
 
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {
@@ -8373,7 +8528,8 @@ function notifClient_(type, expId, opts) {
   if (!e) throw new Error("Livraison introuvable");
   const cm = getCmdsCache()[e.CMD_ID] || {};
   const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
-  const tel = telE164_(opts.telephone || (client ? client.TELEPHONE : ""));
+  // Numéro : celui demandé, sinon le contact de CETTE livraison (donné par le commercial), sinon la fiche client
+  const tel = telE164_(opts.telephone || e.CONTACT_TEL || (client ? client.TELEPHONE : ""));
   if (opts.auto && (!cfg.auto || !notifPret_(cfg))) return { statut: "ignore" };
   if (opts.auto) {
     const recent = Date.now() - 12 * 3600000;
@@ -8507,7 +8663,7 @@ function getRendezVous(params) {
   const noms = {}; chauffeursCodes_().forEach(function(c) { noms[c.ID] = c.NOM; });
   const vue = function(e) {
     const cm = cmds[e.CMD_ID] || {}, cl = clientInterneParNom_(cm.NOM_CLIENT, clients), r = parExp[e.ID];
-    return { expId: e.ID, client: cm.NOM_CLIENT || "", numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", telephone: cl ? String(cl.TELEPHONE || "") : "", datePrevue: toIsoDate_(e.DATE_LIVRAISON_PREVUE) || null,
+    return { expId: e.ID, client: cm.NOM_CLIENT || "", numCmd: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", telephone: e.CONTACT_TEL ? String(e.CONTACT_TEL) : (cl ? String(cl.TELEPHONE || "") : ""), datePrevue: toIsoDate_(e.DATE_LIVRAISON_PREVUE) || null,
       chauffeur: noms[e.CHAUFFEUR_FLOTTE_ID] || "", rdv: r ? { id: r.ID, date: toIsoDate_(r.DATE), creneau: r.CRENEAU, creneauLabel: RDV_CRENEAUX[r.CRENEAU] || r.CRENEAU, source: r.SOURCE } : null };
   };
   const ouvertes = exps.filter(function(e) { const m = miss[e.ID]; return !m || m.STATUT === "a_recuperer" || m.STATUT === "echec"; });
@@ -8920,7 +9076,7 @@ function getPrevisionCharge(params) {
       chauffeursDispo: dispo.length, capacite: capacite, ratioPct: Math.round(ratio * 100), statut: ratio > 1 ? "surcharge" : ratio > 0.8 ? "tendu" : prevues === 0 ? "vide" : "ok",
       surplus: Math.max(0, prevues - capacite), libre: Math.max(0, capacite - prevues) });
   }
-  const sansDate = exps.filter(function(e) { return !toIsoDate_(e.DATE_LIVRAISON_PREVUE) && !e.CHAUFFEUR_FLOTTE_ID; }).length;
+  const sansDate = exps.filter(function(e) { return !toIsoDate_(e.DATE_LIVRAISON_PREVUE) && !e.CHAUFFEUR_FLOTTE_ID && !attenteMotifDe_(e); }).length;
   const reco = [];
   jours.filter(function(j) { return j.statut === "surcharge"; }).forEach(function(j) { reco.push("Le " + j.date.split("-").reverse().join("/") + " : " + j.prevues + " livraisons pour une capacité de " + j.capacite + ". Prévoyez de sous-traiter ou de décaler " + j.surplus + " livraison(s)."); });
   const creux = jours.filter(function(j) { return j.statut !== "surcharge" && j.libre >= Math.max(3, cap.valeur) && j.date > auj; });
@@ -9181,12 +9337,94 @@ function chauffeurRetourFait(params) {
 
 const SESSION_HEURES_PIN = 14 * 24;   // postes à code PIN (garde, showroom, chauffeur) : appareils dédiés
 const SESSION_HEURES = 3 * 24;        // comptes Google
+// ═══════════════════════════════════════════════════════════════════════════════
+// RESPONSABLE DES CHAUFFEURS — deux niveaux de visibilité
+//   « complet » : toutes les vues de la flotte interne (comportement d'origine, par défaut) ;
+//   « simple »  : planning (Kanban d'attribution) et calendrier seulement, plus les vues que l'administrateur ajoute.
+// Le niveau est un réglage du compte (colonne NiveauFlotte de UTILISATEURS). La liste des vues du niveau simple est
+// réglée par l'administrateur (propriété de script FLOTTE_VUES_SIMPLE). Les écrans sont masqués dans le menu ET les
+// actions serveur correspondantes sont refusées (voir authentifierRequete_).
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/** Vues de la flotte interne et actions serveur dont chacune a besoin. (Sécurité & sauvegardes : réservée à l'administrateur.) */
+const FLOTTE_VUES = {
+  "/flotte/planning": ["assignChauffeurLivraison", "getChauffeursFlotte", "getLivraisonsFlotte", "programmerLivraison", "replanifierLivraison", "updateSuiviLivraison"],
+  "/flotte/planifiees": ["getLivraisonsFlotte"],
+  "/flotte/aujourdhui": ["assignChauffeurLivraison", "getChauffeursFlotte", "getLivraisonsFlotte", "programmerLivraison", "replanifierLivraison", "updateSuiviLivraison"],
+  "/flotte/en-attente": ["assignChauffeurLivraison", "getChauffeursFlotte", "getLivraisonsFlotte", "programmerLivraison", "replanifierLivraison", "updateSuiviLivraison"],
+  "/flotte/effectuees": ["getLivraisonsFlotte"],
+  "/flotte/non-conformites": ["getLivraisonsFlotte"],
+  "/flotte/carte": ["getAlertesFlotte", "getConfigGps", "getFlotteLive"],
+  "/flotte/trajets": ["confirmerPointClient", "getChauffeursFlotte", "getPreuveFichier", "getPreuveLivraison", "getTrajetChauffeur", "regenererBonLivraison", "revoquerLienSuivi"],
+  "/flotte/chauffeurs-kpi": ["getKpiChauffeurs"],
+  "/flotte/vehicules": ["getControlesVehicules", "getPreuveFichier", "getVehiculesFlotte", "updateVehiculeFlotte"],
+  "/flotte/chargements": ["flotteChargement", "getChargements", "getChauffeursFlotte", "getPreuveFichier", "supprimerChargement"],
+  "/flotte/accidents": ["getAccidents", "getPreuveFichier", "majAccident"],
+  "/flotte/documents": ["getDocumentsFlotte", "getPreuveFichier", "majDocumentFlotte", "supprimerDocumentFlotte"],
+  "/flotte/carburant": ["getAnomaliesCarburant"],
+  "/flotte/rendez-vous": ["annulerRdv", "creerLienRdv", "getRendezVous"],
+  "/flotte/reclamations": ["getPreuveFichier", "getReclamations", "majReclamation"],
+  "/flotte/messages": ["envoyerNotificationTest", "getNotificationsClient", "getParamsNotifications", "setParamsNotifications"],
+  "/flotte/planification": ["appliquerPlanification", "getPlanificationAuto", "getPrevisionCharge"],
+  "/flotte/atelier": ["cloreIntervention", "getAtelier", "majIntervention"],
+  "/flotte/retours": ["creerRetour", "getPreuveFichier", "getRetours", "majStatutRetour", "planifierRetour"],
+  "/flotte/pilotage": ["getPilotage"],
+  "/flotte/depenses": ["getDepensesFlotte", "majDepenseFlotte", "supprimerDepenseFlotte"],
+  "/flotte/export": ["getExportMensuel"],
+  "/flotte/rapport": ["envoyerRapportQuotidien", "getParamsRapport", "getRapportQuotidien", "setParamsRapport"],
+  "/flotte/kpi": ["getKpiFlotte"],
+  "/flotte/import-nav": ["importNavConfirmation"],
+  "/flotte/referentiels": ["addChauffeurFlotte", "addClientInterne", "addMotifFlotte", "clearFlotteDemo", "deleteChauffeurFlotte", "deleteClientInterne", "deleteMotifFlotte", "getChauffeursFlotte", "getClientsInterne", "getConfigGps", "getEtatModuleChauffeur", "getMotifsFlotte", "initialiserModuleChauffeur", "seedFlotteDemo", "updateChauffeurFlotte", "updateClientInterne", "updateMotifFlotte"],
+};
+const FLOTTE_VUES_SIMPLE_DEFAUT = ["/flotte/planning", "/flotte/planifiees"];
+const FLOTTE_VUES_SIMPLE_FIXES  = ["/flotte/planning"];   // le Kanban d'attribution ne peut pas être retiré
+const FLOTTE_ACTIONS_SIMPLE_BASE = ["getMonAccesFlotte"];
+
+function niveauFlotteDe_(u) {
+  return u && u.ROLE === "chef_flotte" && String(u.NIVEAU_FLOTTE || "").trim().toLowerCase() === "simple" ? "simple" : "complet";
+}
+/** Vues autorisées au niveau simple : réglage de l'administrateur, nettoyé, avec les vues fixes. */
+function vuesFlotteSimple_() {
+  let l = null;
+  try { l = JSON.parse(PropertiesService.getScriptProperties().getProperty("FLOTTE_VUES_SIMPLE") || "null"); } catch (e) { l = null; }
+  if (!Array.isArray(l)) l = FLOTTE_VUES_SIMPLE_DEFAUT.slice();
+  return FLOTTE_VUES_SIMPLE_FIXES.concat(l).filter(function(v, i, a) { return FLOTTE_VUES[v] && a.indexOf(v) === i; });
+}
+function actionsFlotteSimple_(vues) {
+  const out = FLOTTE_ACTIONS_SIMPLE_BASE.slice();
+  (vues || vuesFlotteSimple_()).forEach(function(v) { (FLOTTE_VUES[v] || []).forEach(function(a) { if (out.indexOf(a) === -1) out.push(a); }); });
+  return out;
+}
+function accesFlotteDe_(u) {
+  const niveau = niveauFlotteDe_(u);
+  return { niveau: niveau, vues: niveau === "simple" ? vuesFlotteSimple_() : null };
+}
+
+/** Niveau et vues du compte connecté (le site s'en sert pour construire le menu). */
+function getMonAccesFlotte(params) {
+  return accesFlotteDe_(ncUser_(params.acteurEmail));
+}
+function getVuesFlotteSimple() {
+  return { ok: true, vues: vuesFlotteSimple_(), defaut: FLOTTE_VUES_SIMPLE_DEFAUT, fixes: FLOTTE_VUES_SIMPLE_FIXES, catalogue: Object.keys(FLOTTE_VUES) };
+}
+function setVuesFlotteSimple(params) {
+  let l = params.vues;
+  if (typeof l === "string") { try { l = JSON.parse(l); } catch (e) { l = String(l).split(","); } }
+  if (!Array.isArray(l)) throw new Error("Liste de vues requise");
+  const inconnues = l.filter(function(v) { return !FLOTTE_VUES[v]; });
+  if (inconnues.length) throw new Error("Vue inconnue : " + inconnues.join(", "));
+  const propre = FLOTTE_VUES_SIMPLE_FIXES.concat(l).filter(function(v, i, a) { return a.indexOf(v) === i; });
+  PropertiesService.getScriptProperties().setProperty("FLOTTE_VUES_SIMPLE", JSON.stringify(propre));
+  return { ok: true, vues: propre };
+}
+
 const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "gps", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient"];
 const ACTIONS_ROLES = {
   getAllUtilisateurs: ["admin"], addUser: ["admin"], updateUser: ["admin"], deleteUser: ["admin"], hardDeleteUser: ["admin"],
   seedFlotteDemo: ["admin"], clearFlotteDemo: ["admin"], initSheets: ["admin"], testWebhook: ["admin"],
   getJournalModifs: ["admin"], getSauvegardes: ["admin"], creerSauvegarde: ["admin"], getSauvegardeApercu: ["admin"], restaurerSauvegarde: ["admin"], setParamsPush: ["admin"], testerPush: ["admin"],
   getParamsPush: ["admin", "chef_flotte"],
+  getVuesFlotteSimple: ["admin"], setVuesFlotteSimple: ["admin"],
   addMotifRetard: ["admin", "coordinateur"], updateMotifRetard: ["admin", "coordinateur"], deleteMotifRetard: ["admin", "coordinateur"],
 };
 const PARAMS_IDENTITE = ["controleurEmail", "commercialEmail", "parEmail", "respEmail"];
@@ -9224,7 +9462,7 @@ function sessionUtilisateur_(email) {
   let c = null; try { c = JSON.parse(cache.get(k) || "null"); } catch (e) {}
   if (c) return c;
   const u = rows_(getSheet("UTILISATEURS"), COL_USR).find(function(x) { return x.EMAIL && String(x.EMAIL).toLowerCase() === email; });
-  c = u ? { actif: u.ACTIF === true || String(u.ACTIF).toUpperCase() === "TRUE", role: u.ROLE === "controleur" ? "coordinateur" : u.ROLE, nom: u.NOM } : { actif: false, role: "", nom: "" };
+  c = u ? { actif: u.ACTIF === true || String(u.ACTIF).toUpperCase() === "TRUE", role: u.ROLE === "controleur" ? "coordinateur" : u.ROLE, nom: u.NOM, niveau: niveauFlotteDe_(u) } : { actif: false, role: "", nom: "", niveau: "complet" };
   cache.put(k, JSON.stringify(c), 60);
   return c;
 }
@@ -9279,6 +9517,10 @@ function authentifierRequete_(action, params) {
   if (!u.actif) return refuser("compte introuvable ou désactivé", u.role);
   const autorises = ACTIONS_ROLES[action] || (/^admin[A-Z]/.test(action) ? ["admin"] : null);
   if (autorises && autorises.indexOf(u.role) === -1) throw new Error("Action réservée : " + autorises.join(" / "));
+  // Responsable des chauffeurs en visibilité simple : seules les actions des vues autorisées passent
+  if (u.role === "chef_flotte" && u.niveau === "simple" && actionsFlotteSimple_().indexOf(action) === -1) {
+    throw new Error("Cette fonction n'est pas disponible avec votre niveau de visibilité. Contactez l'administrateur.");
+  }
   params.acteurEmail = p.e;
   if (u.nom) params.acteurNom = u.nom;
   if (u.role !== "admin" && u.role !== "coordinateur") PARAMS_IDENTITE.forEach(function(k) { if (params[k] !== undefined && params[k] !== "") params[k] = p.e; });
@@ -9319,7 +9561,7 @@ const JOURNAL_ACTIONS = {
   addChauffeurFlotte: "Chauffeur ajouté", updateChauffeurFlotte: "Chauffeur modifié", deleteChauffeurFlotte: "Chauffeur supprimé",
   addClientInterne: "Client ajouté", updateClientInterne: "Client modifié", deleteClientInterne: "Client supprimé",
   addMotifFlotte: "Motif flotte ajouté", updateMotifFlotte: "Motif flotte modifié", deleteMotifFlotte: "Motif flotte supprimé",
-  updateVehiculeFlotte: "Véhicule modifié", updateSuiviLivraison: "Suivi de livraison modifié", replanifierLivraison: "Livraison replanifiée",
+  updateVehiculeFlotte: "Véhicule modifié", updateSuiviLivraison: "Suivi de livraison modifié", replanifierLivraison: "Livraison replanifiée", programmerLivraison: "Livraison programmée (fin d'attente)", setVuesFlotteSimple: "Vues du profil simple (responsable chauffeurs) modifiées",
   archiveExpeditions: "Expéditions archivées", unarchiveExpeditions: "Expéditions désarchivées", regulariserSorties: "Sorties régularisées",
   annulerEtapeExpedition: "Étape d'expédition annulée", transfererEntree: "Entrée transférée", corrigerEntree: "Entrée corrigée",
   creerNonConformite: "Non-conformité créée", decisionNonConformite: "Décision sur une non-conformité", validerJustif: "Justification validée", contredireJustif: "Justification contredite",

@@ -47,9 +47,24 @@ export interface Utilisateur {
   pin?: string;
   /** Pour les commerciaux : si true, accès aux vues de contrôle Flotte interne */
   superviseurFlotte?: boolean;
+  /** Responsable des chauffeurs : « simple » (planning et attribution) ou « complet » (toutes les vues) */
+  niveauFlotte?: NiveauFlotte;
 }
 
+/** Niveau de visibilité du responsable des chauffeurs. */
+export type NiveauFlotte = "simple" | "complet";
+
+/** Motifs pour lesquels une livraison interne n'est pas programmée automatiquement. */
+export type MotifAttente = "transfert" | "procuration" | "feu_vert";
+export const MOTIFS_ATTENTE: { value: MotifAttente; label: string }[] = [
+  { value: "transfert", label: "En attente de transfert" },
+  { value: "procuration", label: "En attente de procuration" },
+  { value: "feu_vert", label: "En attente du feu vert du client" },
+];
+
 export interface AuthSession extends Utilisateur {
+  /** Vues de la flotte autorisées (niveau simple) ; absent ou null = toutes */
+  vuesFlotte?: string[] | null;
   pinAuth?: boolean;
   /** Jeton de session signé par le serveur (obligatoire depuis le déploiement des sessions sécurisées) */
   token?: string;
@@ -67,6 +82,12 @@ export interface Expedition {
   zone: string;
   magasinLabel: string;
   statut: StatutExpedition;
+  /** Livraison interne non programmée (transfert, procuration, feu vert du client) */
+  attenteMotif?: MotifAttente | "";
+  attenteLibelle?: string;
+  /** Contact du client sur place, donné par le commercial (livraison interne) */
+  contactNom?: string;
+  contactTel?: string;
   /**
    * Si cette expédition est un reliquat né d'un chargement partiel (voir
    * jalonSaisieCode côté backend), pointe vers l'expédition d'origine.
@@ -196,6 +217,12 @@ export interface LivraisonFlotte {
   modeLivraison: ModeLivraison;
   /** Livraison jour même en urgence (demandée par le commercial) */
   urgent?: boolean;
+  /** Livraison non programmée : en attente d'un transfert, d'une procuration ou du feu vert du client (pas de date prévue) */
+  attenteMotif?: MotifAttente | "";
+  attenteLibelle?: string;
+  /** Contact du client sur place, donné par le commercial */
+  contactNom?: string;
+  contactTel?: string;
   dateLivraisonPrevue: string | null;
   dateLivraisonReelle: string | null;
   conformite: ConformiteLivraison;
@@ -291,6 +318,11 @@ export interface CreateCommandeInput {
   modeLivraison?: ModeLivraison;
   /** Flotte interne uniquement : livraison le jour même en urgence */
   urgent?: boolean;
+  /** Flotte interne : livraison non programmée (pas de date automatique) */
+  attenteMotif?: MotifAttente;
+  /** Flotte interne : contact du client sur place (téléphone obligatoire) */
+  contactNom?: string;
+  contactTel?: string;
 }
 
 export interface CreateCommandeResult {
@@ -306,6 +338,10 @@ export interface CreateCommandeResult {
     modeLivraison?: ModeLivraison;
     dateLivraisonPrevue?: string | null;
     urgent?: boolean;
+    attenteMotif?: MotifAttente | "";
+    attenteLibelle?: string;
+    contactNom?: string;
+    contactTel?: string;
   }>;
 }
 

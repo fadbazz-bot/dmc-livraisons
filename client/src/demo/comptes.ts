@@ -29,6 +29,8 @@ export const COMPTES_DEMO: CompteDemo[] = [
     utilisateur: u("U-COO1", "Aminata Kane", "coordinateur", "Dakar", "") },
   { cle: "flotte", libelle: "Responsable chauffeurs", description: "Planning, carte en direct, preuves, véhicules",
     utilisateur: u("U-FLO", "Mamadou Diallo", "chef_flotte", "", "") },
+  { cle: "flotte_simple", libelle: "Responsable chauffeurs (vue simple)", description: "Attribue les chauffeurs au Kanban et voit le planning, rien d'autre",
+    utilisateur: u("U-FLO2", "Cheikh Sarr", "chef_flotte", "", "", { niveauFlotte: "simple" }) },
   { cle: "chauffeur", libelle: "Chauffeur", description: "Application mobile : missions, GPS, signature client",
     utilisateur: u("U-CHF1", "Modou Mbaye", "chauffeur", "Dakar", "") },
 ];

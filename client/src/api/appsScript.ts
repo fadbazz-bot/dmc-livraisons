@@ -79,6 +79,7 @@ import type {
   Kpi,
   KpiFlotte,
   LivraisonFlotte,
+  NiveauFlotte,
   PrepareVeille,
   TypeMouvement,
   MotifRetard,
@@ -396,6 +397,7 @@ export const referentiels = {
     zone?: string;
     pin?: string;
     superviseurFlotte?: boolean;
+    niveauFlotte?: NiveauFlotte;
   }) => apiPost<{ ok: true }>("addUser", input),
 
   modifierUser: (input: {
@@ -408,7 +410,16 @@ export const referentiels = {
     actif?: boolean;
     pin?: string;
     superviseurFlotte?: boolean;
+    niveauFlotte?: NiveauFlotte;
   }) => apiPost<{ ok: true }>("updateUser", input),
+
+  /** Vues de la flotte interne accessibles au responsable des chauffeurs en visibilité simple (réglage admin). */
+  vuesFlotteSimple: () =>
+    apiGet<{ ok: true; vues: string[]; defaut: string[]; fixes: string[]; catalogue: string[] }>("getVuesFlotteSimple"),
+  definirVuesFlotteSimple: (vues: string[]) => apiPost<{ ok: true; vues: string[] }>("setVuesFlotteSimple", { vues }),
+  /** Niveau et vues du compte connecté (le menu s'en sert). */
+  monAccesFlotte: (acteurEmail: string) =>
+    apiGet<{ niveau: NiveauFlotte; vues: string[] | null }>("getMonAccesFlotte", { acteurEmail }),
 
   desactiverUser: (id: string) => apiPost<{ ok: true }>("deleteUser", { id }),
   supprimerUser: (id: string) => apiPost<{ ok: true }>("hardDeleteUser", { id }),
@@ -955,6 +966,13 @@ export const flotteLivraisons = {
   /** Change la date prévue (planning glisser-déposer). Remet l'attribution à « non validée ». */
   replanifier: (input: { expId: string; date: string; acteurEmail?: string; acteurNom?: string }) =>
     apiPost<{ ok: true; inchange?: boolean }>("replanifierLivraison", input),
+
+  /**
+   * Programme une livraison « en attente » (transfert, procuration, feu vert du client levé).
+   * Sans date : règle habituelle (J+1 / J+2) ; urgent : le jour même.
+   */
+  programmer: (input: { expId: string; date?: string; urgent?: boolean }) =>
+    apiPost<{ ok: true; date: string; urgent: boolean }>("programmerLivraison", input),
 
   kpi: (filters: { dateDebut: string; dateFin: string; site?: string; magasin?: string }) =>
     apiGet<KpiFlotte>("getKpiFlotte", filters),
