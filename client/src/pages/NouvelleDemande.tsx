@@ -24,6 +24,7 @@ import { useAuth } from "@/lib/auth";
 import { useToast } from "@/components/Toast";
 import { Modal } from "@/components/Modal";
 import { MAGASINS, findMagasin, type Magasin } from "@/types/magasins";
+import { SITES } from "@/lib/portee";
 import { MOTIFS_ATTENTE, type CreateCommandeInput, type CreateCommandeResult, type ModeLivraison, type MotifAttente } from "@/types/domain";
 import { cn } from "@/lib/cn";
 import { calculerDatePrevueLocale, formatDateLisible } from "@/lib/flotte";
@@ -246,8 +247,6 @@ export default function NouvelleDemandePage() {
   }
 
   // Grouper les magasins par site pour l'affichage
-  const magasinsDakar = MAGASINS.filter((m) => m.site === "Dakar");
-  const magasinsDiamniadio = MAGASINS.filter((m) => m.site === "Diamniadio");
 
   return (
     <div className="h-full flex flex-col">
@@ -485,18 +484,20 @@ export default function NouvelleDemandePage() {
               </span>
             </div>
 
-            <MagasinGroup
-              site="Dakar"
-              magasins={magasinsDakar}
-              selectedIds={selectedMagIds}
-              onToggle={toggleMag}
-            />
-            <MagasinGroup
-              site="Diamniadio"
-              magasins={magasinsDiamniadio}
-              selectedIds={selectedMagIds}
-              onToggle={toggleMag}
-            />
+            {SITES.map((site) => (
+              <MagasinGroup
+                key={site}
+                site={site}
+                magasins={MAGASINS.filter((m) => m.site === site)}
+                selectedIds={selectedMagIds}
+                onToggle={toggleMag}
+              />
+            ))}
+            {MAGASINS.length === 0 && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                Aucun magasin n'est configuré pour cette filiale : l'administrateur doit les saisir dans « Filiales ».
+              </p>
+            )}
 
             {hasMixedSites && (
               <div className="flex gap-2 items-start p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">

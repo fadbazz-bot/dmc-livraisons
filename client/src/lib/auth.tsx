@@ -4,6 +4,7 @@ import type { AuthSession } from "@/types/domain";
 import { activerDemo, cleSession, demoActif, desactiverDemo } from "@/demo/mode";
 import { sessionDemo } from "@/demo/comptes";
 import { queryClient } from "@/lib/queryClient";
+import { CONFIG_DMC_DEFAUT, FILIALE_PRINCIPALE, appliquerConfigFiliale, configEnCache, configPretePour, memoriserConfig, type ConfigFiliale } from "@/lib/filiale";
 
 interface AuthContextValue {
   user: AuthSession | null;
@@ -17,6 +18,12 @@ interface AuthContextValue {
   entrerDemo: (cle: string) => void;
   changerCompteDemo: (cle: string) => void;
   quitterDemo: () => void;
+  /** Sites et magasins de la filiale de la session sont chargés (l'application attend sinon) */
+  configPrete: boolean;
+  configErreur: string | null;
+  rechargerConfig: () => void;
+  /** Administrateur du groupe : ouvre une session dans une autre filiale */
+  changerFiliale: (id: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -49,6 +56,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [demo, setDemo] = useState<boolean>(() => demoActif());
+  const [configPrete, setConfigPrete] = useState<boolean>(() => {
+    const s = readPersistedSession();
+    return !s || demoActif() || configPretePour(s.filiale ?? FILIALE_PRINCIPALE);
+  });
+  const [configErreur, setConfigErreur] = useState<string | null>(null);
+  const [rechargement, setRechargement] = useState(0);
 
   // Re-synchronise localStorage à chaque changement
   useEffect(() => {
@@ -126,6 +139,40 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.hash = "#/";
   }, []);
 
+  // Sites et magasins de la filiale de la session : cache d'abord (affichage immédiat), serveur ensuite.
+  useEffect(() => {
+    if (!user) return;
+    const id = demo ? FILIALE_PRINCIPALE : user.filiale || FILIALE_PRINCIPALE;
+    const cache = configEnCache(id);
+    if (cache) appliquerConfigFiliale(cache);
+    else if (id === FILIALE_PRINCIPALE) appliquerConfigFiliale(CONFIG_DMC_DEFAUT);
+    setConfigPrete(id === FILIALE_PRINCIPALE || !!cache);
+    setConfigErreur(null);
+    let annule = false;
+    api.filiales.config(user.email).then((c) => {
+      if (annule) return;
+      const cfg: ConfigFiliale = { id: c.id, nom: c.nom, principale: c.principale, sites: c.sites, magasins: c.magasins, adminGroupe: c.adminGroupe };
+      if (!demo) memoriserConfig(cfg);
+      appliquerConfigFiliale(cfg);
+      setConfigPrete(true);
+      setUser((u) => (u && u.email === user.email && (u.filialeNom !== c.nom || u.adminGroupe !== c.adminGroupe) ? { ...u, filiale: c.id, filialeNom: c.nom, adminGroupe: c.adminGroupe } : u));
+    }).catch((e) => {
+      if (annule) return;
+      if (!cache && id !== FILIALE_PRINCIPALE) setConfigErreur(e instanceof Error ? e.message : String(e));
+    });
+    return () => { annule = true; };
+  }, [user?.email, user?.filiale, demo, rechargement]);
+
+  const rechargerConfig = useCallback(() => setRechargement((n) => n + 1), []);
+
+  const changerFiliale = useCallback(async (id: string) => {
+    const session = await api.filiales.basculer(id);
+    queryClient.clear();
+    writePersistedSession(session);
+    setUser(session);
+    window.location.hash = "#/";
+  }, []);
+
   // Responsable des chauffeurs : le niveau de visibilité et les vues autorisées peuvent avoir été changés par l'admin
   // depuis la dernière connexion. On les relit à chaque ouverture (et on garde la dernière valeur connue en attendant).
   useEffect(() => {
@@ -157,8 +204,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, error, loginWithGoogle, loginWithPin, logout, demo, entrerDemo, changerCompteDemo, quitterDemo }),
-    [user, loading, error, loginWithGoogle, loginWithPin, logout, demo, entrerDemo, changerCompteDemo, quitterDemo],
+    () => ({ user, loading, error, loginWithGoogle, loginWithPin, logout, demo, entrerDemo, changerCompteDemo, quitterDemo, configPrete, configErreur, rechargerConfig, changerFiliale }),
+    [user, loading, error, loginWithGoogle, loginWithPin, logout, demo, entrerDemo, changerCompteDemo, quitterDemo, configPrete, configErreur, rechargerConfig, changerFiliale],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

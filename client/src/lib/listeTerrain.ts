@@ -22,7 +22,7 @@ export interface FiltresTerrain {
   tri: Tri;
   /** catégorie de magasin : "" = tous */
   mag: "" | "parc" | "depot" | "showroom" | "sav";
-  site: "" | "Dakar" | "Diamniadio";
+  site: string;
   /** filtre libre propre à chaque écran (ex. "anciens", "photos") */
   extra: string;
 }

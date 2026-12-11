@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { SITES } from "@/lib/portee";
 import { BarreFiltres } from "@/components/FiltresPortee";
 import { useFiltres } from "@/lib/useFiltres";
 import { periodeDepuisPreset } from "@/lib/periode";
@@ -72,10 +73,7 @@ export default function AujourdhuiPage() {
     : filtreEtat === "faites" ? l.etat !== "en_attente"
     : true,
   );
-  const parSite = {
-    Dakar: affichees.filter((l) => siteDe(l.zone) === "Dakar"),
-    Diamniadio: affichees.filter((l) => siteDe(l.zone) === "Diamniadio"),
-  };
+  const parSite: Record<string, typeof affichees> = Object.fromEntries(SITES.map((s) => [s, affichees.filter((l) => siteDe(l.zone) === s)]));
 
   return (
     <FlotteLayout
@@ -111,7 +109,7 @@ export default function AujourdhuiPage() {
             {error instanceof Error ? error.message : "Erreur"}
           </div>
         ) : (
-          (["Dakar", "Diamniadio"] as const).filter((s) => !f.site || s === f.site).map((site) => (
+          SITES.filter((s) => !f.site || s === f.site).map((site) => (
             <TableauSite key={site} site={site} lignes={parSite[site]} chauffeurs={chauffeurs} plaques={plaques} today={today} />
           ))
         )}

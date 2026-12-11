@@ -48,7 +48,9 @@ import CarteFlottePage from "@/pages/flotte/Carte";
 import TrajetsFlottePage from "@/pages/flotte/Trajets";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { routeAccueil, routeAutorisee } from "@/lib/nav";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import FilialesPage from "@/pages/Filiales";
+import { abonnerConfigFiliale } from "@/lib/filiale";
 
 function Redirect({ to }: { to: string }) {
   const [, navigate] = useLocation();
@@ -93,6 +95,7 @@ function AppRouter() {
       <Route path="/utilisateurs" component={UtilisateursPage} />
       <Route path="/donnees" component={DonneesAdminPage} />
       <Route path="/configuration" component={ConfigurationPage} />
+      <Route path="/filiales" component={FilialesPage} />
       {/* Module flotte interne — 6 sections */}
       <Route path="/flotte" component={() => <Redirect to="/flotte/aujourdhui" />} />
       <Route path="/flotte/aujourdhui"      component={AujourdhuiPage} />
@@ -134,10 +137,30 @@ function AppRouter() {
 }
 
 function AuthenticatedApp() {
-  const { user } = useAuth();
+  const { user, configPrete, configErreur, rechargerConfig, logout } = useAuth();
+  // Les sites et magasins de la filiale remplacent des listes partagées : on réaffiche tout quand ils changent
+  const [version, setVersion] = useState(0);
+  useEffect(() => abonnerConfigFiliale(() => setVersion((v) => v + 1)), []);
   if (!user) return <LoginPage />;
+  if (!configPrete) {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-canvas p-6 text-center">
+        {configErreur ? (
+          <div className="max-w-sm space-y-3">
+            <p className="text-sm text-red-700">{configErreur}</p>
+            <div className="flex justify-center gap-2">
+              <button className="btn-primary" onClick={rechargerConfig}>Réessayer</button>
+              <button className="btn-outline" onClick={logout}>Se déconnecter</button>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-500">Chargement de la filiale…</p>
+        )}
+      </div>
+    );
+  }
   return (
-    <AppShell>
+    <AppShell key={version}>
       <AppRouter />
     </AppShell>
   );

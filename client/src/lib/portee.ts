@@ -8,7 +8,10 @@ import type { MagasinZone } from "@/types/magasins";
  */
 
 export const ZONES_MAGASIN: MagasinZone[] = ["Parc Acier", "Dépôt Quincaillerie", "Showroom", "SAV"];
-export const SITES = ["Dakar", "Diamniadio"] as const;
+/** Sites de la filiale en cours (modifié sur place au chargement d'une autre filiale : lib/filiale.ts). */
+export const SITES: string[] = ["Dakar", "Diamniadio"];
+/** Filiale principale (DMC Sénégal) : conserve la règle historique « Diamniadio sinon Dakar ». */
+export const etatSites = { principale: true };
 
 export type CategorieZone = "parc" | "depot" | "showroom" | "sav" | "autre";
 
@@ -21,8 +24,12 @@ export function categorieZone(zone: string | null | undefined): CategorieZone {
   return "autre";
 }
 
-export function siteDeZone(zone: string | null | undefined): "Dakar" | "Diamniadio" {
-  return String(zone || "").toLowerCase().includes("diamniadio") ? "Diamniadio" : "Dakar";
+/** Site d'un magasin : le site dont le nom figure dans le nom du magasin (le plus long d'abord). */
+export function siteDeZone(zone: string | null | undefined): string {
+  const z = String(zone || "").toLowerCase();
+  for (const s of [...SITES].sort((a, b) => b.length - a.length)) if (z.includes(s.toLowerCase())) return s;
+  if (etatSites.principale) return z.includes("diamniadio") ? "Diamniadio" : "Dakar";
+  return SITES[0] ?? "";
 }
 
 export interface Portee {

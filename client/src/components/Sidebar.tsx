@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/api/appsScript";
 import { Link, useLocation } from "wouter";
 import { ChevronDown, LogOut, Search } from "lucide-react";
 import { Logo } from "@/components/Logo";
@@ -25,7 +27,8 @@ export function Sidebar() {
       {/* Marque */}
       <div className="border-b border-line px-5 pb-3 pt-4">
         <Logo className="w-[168px]" />
-        <div className="mt-1 text-[13px] font-semibold text-slate-500">Livraisons · DMC Sénégal</div>
+        <div className="mt-1 text-[13px] font-semibold text-slate-500">Livraisons · {user.filialeNom || "DMC Sénégal"}</div>
+        <SelecteurFiliale />
       </div>
 
       {/* Navigation */}
@@ -183,5 +186,29 @@ function SousMenuPages({ items, location }: { items: NavChild[]; location: strin
         );
       })}
     </div>
+  );
+}
+
+/** Administrateur du groupe : passer d'une filiale à l'autre sans se reconnecter. */
+function SelecteurFiliale() {
+  const { user, changerFiliale, demo } = useAuth();
+  const [occupe, setOccupe] = useState(false);
+  const actif = !!user?.adminGroupe && !demo;
+  const { data = [] } = useQuery({ queryKey: ["filiales-admin"], queryFn: () => api.filiales.admin(), enabled: actif, staleTime: 60_000 });
+  const ouvertes = data.filter((f) => f.actif);
+  if (!actif || ouvertes.length < 2) return null;
+  return (
+    <select
+      className="input mt-2 py-1.5 text-sm"
+      aria-label="Changer de filiale"
+      value={user?.filiale ?? "dmc"}
+      disabled={occupe}
+      onChange={async (e) => {
+        setOccupe(true);
+        try { await changerFiliale(e.target.value); } finally { setOccupe(false); }
+      }}
+    >
+      {ouvertes.map((f) => <option key={f.id} value={f.id}>{f.nom}</option>)}
+    </select>
   );
 }

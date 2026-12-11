@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PeriodeSelect, Verrou } from "@/components/FiltresPortee";
 import { dansPeriode, periodeDepuisPreset, periodeDepuisSauvegarde, type Periode } from "@/lib/periode";
-import { memeMagasin, porteeDe } from "@/lib/portee";
+import { SITES, memeMagasin, porteeDe, siteDeZone } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Search, RefreshCw, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera, Hourglass, Phone, CalendarClock } from "lucide-react";
@@ -52,8 +52,8 @@ function lirePrefs(): Prefs {
   }
 }
 
-function siteDe(zone: string): "Dakar" | "Diamniadio" {
-  return String(zone || "").toLowerCase().includes("diamniadio") ? "Diamniadio" : "Dakar";
+function siteDe(zone: string): string {
+  return siteDeZone(zone);
 }
 
 // ─── Page ───────────────────────────────────────────────────────────────────
@@ -275,7 +275,7 @@ export default function FileCommandesPage() {
           {portee.siteFixe ? (
             <Verrou texte={portee.siteFixe} />
           ) : (
-            <Select value={siteChoisi} onChange={setSite} placeholder="Tous sites" options={["Dakar", "Diamniadio"].map((s) => [s, s])} />
+            <Select value={siteChoisi} onChange={setSite} placeholder="Tous sites" options={SITES.map((s) => [s, s])} />
           )}
           {portee.zoneFixe ? (
             <Verrou texte={portee.zoneFixe} />

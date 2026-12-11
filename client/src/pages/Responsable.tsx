@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { siteDeZone } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Wrench, RefreshCw, KeyRound, Camera, CheckCircle2, AlertTriangle } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -35,8 +36,8 @@ function zoneCategorie(zone: string): "parc" | "depot" | "showroom" | "sav" | "a
 }
 
 /** Site déduit du libellé de zone (ex: "Parc Diamniadio" → "Diamniadio") */
-function zoneToSite(zone: string): "Dakar" | "Diamniadio" {
-  return zone.toLowerCase().includes("diamniadio") ? "Diamniadio" : "Dakar";
+function zoneToSite(zone: string): string {
+  return siteDeZone(zone);
 }
 
 /**

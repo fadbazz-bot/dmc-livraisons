@@ -89,6 +89,7 @@ import type {
 } from "@/types/domain";
 
 import { cleSession, demoActif } from "@/demo/mode";
+import { filialeId, type ConfigFiliale } from "@/lib/filiale";
 
 const APPS_SCRIPT_URL =
   import.meta.env.VITE_APPS_SCRIPT_URL ||
@@ -125,7 +126,7 @@ type ParamValue = Primitive | object | Primitive[] | object[];
 
 // ─── Session sécurisée ───────────────────────────────────────────────────────
 // Le jeton signé émis à la connexion est joint à chaque appel ; le serveur en déduit l'identité.
-const ACTIONS_SANS_JETON = new Set(["googleLogin", "pinLogin", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient", "gps"]);
+const ACTIONS_SANS_JETON = new Set(["googleLogin", "pinLogin", "getFilialesPubliques", "getSitesFiliale", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient", "gps"]);
 
 function jetonSession(): string | undefined {
   try {
@@ -140,9 +141,11 @@ function jetonSession(): string | undefined {
 export const EVENT_SESSION_EXPIREE = "dmc:session-expiree";
 
 function ajouterJeton(action: string, params: Record<string, ParamValue>): Record<string, ParamValue> {
-  if (ACTIONS_SANS_JETON.has(action)) return params;
+  // La filiale accompagne chaque appel (le serveur la déduit du jeton quand il y en a un)
+  const avecFiliale = params.filiale !== undefined ? params : { ...params, filiale: filialeId() };
+  if (ACTIONS_SANS_JETON.has(action)) return avecFiliale;
   const token = jetonSession();
-  return token ? { ...params, token } : params;
+  return token ? { ...avecFiliale, token } : avecFiliale;
 }
 
 function buildUrl(action: string, rawParams: Record<string, ParamValue> = {}): string {
@@ -215,6 +218,7 @@ async function apiPostForm<T>(action: string, payload: Record<string, string> = 
   if (versDemo(action, payload)) return appelerDemo<T>(action, payload);
   const body = new URLSearchParams();
   body.set("action", action);
+  body.set("filiale", filialeId());
   for (const [k, v] of Object.entries(payload)) {
     body.set(k, v);
   }
@@ -226,6 +230,34 @@ async function apiPostForm<T>(action: string, payload: Record<string, string> = 
   });
   return parseResponse<T>(action, res);
 }
+
+// ─── Filiales ────────────────────────────────────────────────────────────────
+
+export interface FilialeAdmin {
+  id: string;
+  nom: string;
+  principale: boolean;
+  actif: boolean;
+  emailAdmin: string;
+  webhookDefini: boolean;
+  ssId: string;
+  ssUrl: string;
+}
+export const filiales = {
+  /** Écran de connexion : identifiant et nom des filiales actives. */
+  publiques: () => apiGet<{ id: string; nom: string }[]>("getFilialesPubliques"),
+  /** Écran de connexion (code PIN) : sites de la filiale choisie. */
+  sitesPublics: (filiale: string) => apiGet<{ ok: true; sites: string[] }>("getSitesFiliale", { filiale }),
+  /** Sites et magasins de la filiale en cours. */
+  config: (acteurEmail: string) => apiGet<ConfigFiliale & { ok: true; types: { zone: string; court: string }[] }>("getConfigFiliale", { acteurEmail }),
+  definirMagasins: (magasins: { id?: string; label?: string; site: string; zone: string; email?: string }[]) =>
+    apiPost<ConfigFiliale & { ok: true }>("setMagasinsFiliale", { magasins }),
+  admin: () => apiGet<FilialeAdmin[]>("getFilialesAdmin"),
+  creer: (input: { nom: string; emailAdmin?: string }) => apiPost<{ ok: true; id: string; nom: string; ssUrl: string }>("creerFiliale", input),
+  modifier: (input: { id: string; nom?: string; webhook?: string; emailAdmin?: string; actif?: boolean }) => apiPost<{ ok: true }>("modifierFiliale", input),
+  /** L'administrateur du groupe passe dans une autre filiale : nouvelle session. */
+  basculer: (filiale: string) => apiPost<AuthSession>("basculerFiliale", { filiale: filiale }),
+};
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
@@ -1029,6 +1061,7 @@ export const api = {
   flotteClients,
   flotteMotifs,
   flotteLivraisons,
+  filiales,
 };
 
 export { ApiError };

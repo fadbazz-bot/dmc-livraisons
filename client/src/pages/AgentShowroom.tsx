@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { siteDeZone } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { DoorOpen, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -33,8 +34,8 @@ function zoneEstShowroom(zone: string): boolean {
   return zone.toLowerCase().includes("showroom");
 }
 
-function zoneToSite(zone: string): "Dakar" | "Diamniadio" {
-  return zone.toLowerCase().includes("diamniadio") ? "Diamniadio" : "Dakar";
+function zoneToSite(zone: string): string {
+  return siteDeZone(zone);
 }
 
 export default function AgentShowroomPage() {

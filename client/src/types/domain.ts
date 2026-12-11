@@ -13,7 +13,7 @@ export type Role =
   | "chef_flotte"   // Gestion des chauffeurs et de la flotte interne DMC
   | "chauffeur";    // Chauffeur DMC : tablette / smartphone, suivi GPS et preuves de livraison (login par PIN)
 
-export type Site = "Dakar" | "Diamniadio" | "";
+export type Site = string;
 
 /** Mode de livraison — distingue flotte DMC interne vs externalisée (transporteur/client). */
 export type ModeLivraison = "interne" | "externe";
@@ -68,6 +68,11 @@ export interface AuthSession extends Utilisateur {
   pinAuth?: boolean;
   /** Jeton de session signé par le serveur (obligatoire depuis le déploiement des sessions sécurisées) */
   token?: string;
+  /** Filiale de la session (absent = DMC Sénégal) et son nom */
+  filiale?: string;
+  filialeNom?: string;
+  /** Administrateur du groupe : peut ouvrir des filiales et passer de l'une à l'autre */
+  adminGroupe?: boolean;
 }
 
 // ─── Commande / Expédition ───────────────────────────────────────────────────

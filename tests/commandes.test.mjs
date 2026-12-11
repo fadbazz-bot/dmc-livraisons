@@ -233,3 +233,148 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.equal(login().email, "second.admin@gmail.com");
   console.log("✓ connexion Google (comptes externes autorisés par la liste) : OK");
 }
+
+// 8. Filiales : un classeur par filiale, contexte par requête, jeton, caches, réglages, sites et magasins
+{
+  const crypto = await import("node:crypto");
+  const store = {}; const cacheStore = {};
+  const feuillesF = {};   // classeurs en mémoire : ssId → { nomFeuille: lignes }
+  const mkSheet = (ssId, nom) => {
+    const cl = feuillesF[ssId] || (feuillesF[ssId] = {}); cl[nom] = cl[nom] || [];
+    const rows = cl[nom];
+    return {
+      getDataRange: () => ({ getValues: () => rows.map((l) => l.slice()) }),
+      getLastRow: () => rows.length, getLastColumn: () => Math.max(0, ...rows.map((x) => x.length)),
+      appendRow: (l) => { rows.push(l.slice()); }, clear: () => { rows.length = 0; },
+      getRange: (l, c) => ({ setValue(v) { while ((rows[l - 1] || (rows[l - 1] = [])).length < c) rows[l - 1].push(""); rows[l - 1][c - 1] = v; return this; }, getValue: () => (rows[l - 1] || [])[c - 1] || "", setNumberFormat() { return this; } }),
+    };
+  };
+  Object.assign(ctx, {
+    PropertiesService: { getScriptProperties: () => ({ getProperty: (k) => (k in store ? store[k] : null), setProperty: (k, v) => { store[k] = v; }, deleteProperty: (k) => { delete store[k]; } }) },
+    CacheService: { getScriptCache: () => ({ get: (k) => cacheStore[k] ?? null, put: (k, v) => { cacheStore[k] = v; }, remove: (k) => { delete cacheStore[k]; } }) },
+    SpreadsheetApp: { openById: (id) => ({ getSheetByName: (n) => (feuillesF[id] && feuillesF[id][n] ? mkSheet(id, n) : null), insertSheet: (n) => mkSheet(id, n), getSheets: () => [] }) },
+    __mkF: mkSheet,
+  });
+  Object.assign(ctx.Utilities, {
+    base64EncodeWebSafe: (x) => Buffer.from(typeof x === "string" ? x : Buffer.from(x)).toString("base64url"),
+    base64DecodeWebSafe: (x) => [...Buffer.from(x, "base64url")],
+    computeHmacSha256Signature: (v, k) => [...crypto.createHmac("sha256", k).update(v).digest()],
+    newBlob: (b) => ({ getDataAsString: () => Buffer.from(b).toString("utf8") }),
+  });
+  run(code.match(/function sheetToObjects[\s\S]*?\n}\n/)[0].replace("function sheetToObjects", "sheetToObjects = function"));   // rétablit la vraie fonction (le test 7 l'a remplacée)
+  run(`ensureSheetsExist = function() {}; getSheet = function(n) { var id = ssId_(); return (__feuilles[id] && __feuilles[id][n]) ? __mkF(id, n) : null; };`);
+  ctx.__feuilles = feuillesF;
+  const dmcId = run("CONFIG.SPREADSHEET_ID");
+  feuillesF[dmcId] = { UTILISATEURS: [["ID","Email","Nom","Role","Site","Zone","Actif"], ["1","boss@dmcsen.com","Boss","admin","","",true], ["2","com@dmcsen.com","Com","commercial","Dakar","",true]] };
+
+  // Registre : la principale existe toujours, filiale inconnue refusée
+  assert.equal(run("FILIALE_ID_"), "dmc");
+  assert.deepEqual(J(run("getFilialesPubliques()")).map((f) => f.id), ["dmc"]);
+  assert.throws(() => run(`setFiliale_("nimporte")`), /Filiale inconnue/);
+
+  // On enregistre une filiale « abj » (comme le fait creerFiliale) avec son classeur
+  store.FILIALES = JSON.stringify([{ id: "abj", nom: "Filiale Abidjan", ssId: "SS-ABJ", webhook: "https://chat.googleapis.com/v1/spaces/X/messages?key=1&token=2", emailAdmin: "adm@abj.ci", actif: true }]);
+  run("FILIALE_REG_ = null");
+  assert.deepEqual(J(run("getFilialesPubliques()")).map((f) => f.id), ["dmc", "abj"]);
+  feuillesF["SS-ABJ"] = { UTILISATEURS: [["ID","Email","Nom","Role","Site","Zone","Actif"], ["9","chef@abj.ci","Chef","chef_flotte","","",true], ["8","boss@dmcsen.com","Boss","admin","","",true]] };
+
+  // Contexte : classeur, webhook, e-mail admin, liens, caches et réglages sont ceux de la filiale
+  run(`setFiliale_("abj")`);
+  assert.equal(run("ssId_()"), "SS-ABJ"); assert.match(run("webhookChat_()"), /chat\.googleapis\.com/);
+  assert.equal(run("emailAdmin_()"), "adm@abj.ci"); assert.match(run("frontUrl_()"), /\?f=abj$/); assert.match(run(`lienSuivi_("T")`), /\?f=abj#\/suivi\/T$/);
+  run(`cacheF_().put("su_x", "ABJ", 60); propsF_().setProperty("RAPPORT_DEST", "a@abj.ci"); propsF_().setProperty("SESSIONS", "strict");`);
+  run(`setFiliale_("dmc")`);
+  assert.equal(run("ssId_()"), dmcId); assert.equal(run(`cacheF_().get("su_x")`), null, "le cache d'une filiale n'est pas visible d'une autre");
+  assert.equal(run(`propsF_().getProperty("RAPPORT_DEST")`), null, "réglage propre à la filiale : pas partagé");
+  assert.equal(store["RAPPORT_DEST@abj"], "a@abj.ci"); assert.equal(store.SESSIONS, "strict", "réglage de groupe : commun");
+  assert.doesNotMatch(run("frontUrl_()"), /\?f=/, "la principale garde ses liens d'origine");
+  delete store.SESSIONS;
+
+  // Sites et magasins : la principale garde ses 8 magasins ; une filiale démarre vide puis se configure
+  assert.deepEqual(J(run("sitesFiliale_()")), ["Dakar", "Diamniadio"]);
+  assert.equal(run(`zoneToSite("Parc Diamniadio")`), "Diamniadio"); assert.equal(run(`zoneToSite("Atelier SAV Colobane")`), "Dakar");
+  run(`setFiliale_("abj")`);
+  assert.deepEqual(J(run("magasinsFiliale_()")), []);
+  feuillesF["SS-ABJ"].FILIALE_MAGASINS = [["ID","Label","Site","Zone","Email","Actif"]];
+  const cfg = J(run(`setMagasinsFiliale(${JSON.stringify({ magasins: [
+    { site: "Abidjan", zone: "Parc Acier" }, { site: "Abidjan", zone: "Showroom", email: "Show@Abj.ci" }, { site: "Bouaké", zone: "SAV", label: "Atelier" }] })})`));
+  assert.deepEqual(cfg.magasins.map((m) => m.label), ["Parc Abidjan", "Showroom Abidjan", "Atelier Bouaké"], "le nom contient toujours le site");
+  assert.equal(cfg.magasins[1].email, "show@abj.ci"); assert.deepEqual(cfg.sites, ["Abidjan", "Bouaké"]);
+  assert.equal(run(`zoneToSite("Atelier Bouaké")`), "Bouaké"); assert.equal(run(`zoneToSite("Parc Abidjan")`), "Abidjan");
+  assert.throws(() => run(`setMagasinsFiliale({ magasins: [{ site: "X", zone: "Cave" }] })`), /Type de magasin inconnu/);
+  assert.throws(() => run(`setMagasinsFiliale({ magasins: [{ site: "X", zone: "SAV" }, { site: "X", zone: "SAV" }] })`), /même nom/);
+  assert.throws(() => run(`setMagasinsFiliale({ magasins: [{ site: "X", zone: "SAV", email: "pasunemail" }] })`), /invalide/);
+  assert.throws(() => run(`setMagasinsFiliale({ magasins: [] })`), /Au moins un/);
+  assert.equal(J(run("magasinsFiliale_()")).length, 3, "une saisie refusée ne change rien");
+  run(`setFiliale_("dmc")`);
+
+  // Jeton : porte la filiale et l'impose, même si la requête en demande une autre
+  run(`setFiliale_("abj")`);
+  const jeton = run(`sessionCreer_("chef@abj.ci", "chef_flotte", false)`);
+  run(`setFiliale_("dmc")`);
+  assert.equal(J(run(`sessionLire_("${jeton}")`)).f, "abj");
+  const prm = { token: jeton, filiale: "dmc" };
+  ctx.__prm = prm;
+  const auth = J(run(`authentifierRequete_("getUtilisateurs", __prm)`));
+  assert.equal(run("FILIALE_ID_"), "abj", "le jeton de la filiale abj l'emporte sur le paramètre filiale=dmc");
+  assert.equal(auth.email, "chef@abj.ci"); assert.equal(auth.role, "chef_flotte");
+  run(`setFiliale_("dmc")`);
+  // Un utilisateur de dmc ne peut pas agir dans abj avec un jeton dmc : son e-mail n'existe pas dans le classeur abj
+  const jetonDmc = run(`sessionCreer_("com@dmcsen.com", "commercial", false)`);
+  assert.equal(J(run(`sessionLire_("${jetonDmc}")`)).f, "dmc");
+
+  // Groupe : seuls les admins de la filiale principale parcourent les filiales
+  assert.equal(run(`estAdminGroupe_("boss@dmcsen.com")`), true); assert.equal(run(`estAdminGroupe_("chef@abj.ci")`), false);
+  assert.throws(() => run(`getFilialesAdmin({ acteurEmail: "com@dmcsen.com" })`), /administrateur du groupe/);
+  assert.throws(() => run(`basculerFiliale({ acteurEmail: "chef@abj.ci", filiale: "dmc" })`), /administrateur du groupe/);
+  const ad = J(run(`getFilialesAdmin({ acteurEmail: "boss@dmcsen.com" })`));
+  assert.equal(ad.length, 2); assert.equal(ad[1].webhookDefini, true); assert.ok(!JSON.stringify(ad).includes("token=2"), "le lien Chat n'est jamais renvoyé");
+  const sw = J(run(`basculerFiliale({ acteurEmail: "boss@dmcsen.com", filiale: "abj" })`));
+  assert.equal(sw.filiale, "abj"); assert.equal(sw.role, "admin"); assert.equal(sw.adminGroupe, true); assert.equal(J(run(`sessionLire_("${sw.token}")`)).f, "abj");
+  run(`setFiliale_("dmc")`);
+  // Bascule vers une filiale où l'admin n'a pas encore de compte : il y est créé administrateur
+  store.FILIALES = JSON.stringify([...JSON.parse(store.FILIALES), { id: "dla", nom: "Filiale Douala", ssId: "SS-DLA", actif: true }]); run("FILIALE_REG_ = null");
+  feuillesF["SS-DLA"] = { UTILISATEURS: [["ID","Email","Nom","Role","Site","Zone","Actif"]], FILIALE_MAGASINS: [["h"]] };
+  run(`initSheets = function() {};`);
+  const sw2 = J(run(`basculerFiliale({ acteurEmail: "boss@dmcsen.com", acteurNom: "Boss", filiale: "dla" })`));
+  assert.equal(sw2.filiale, "dla"); assert.equal(feuillesF["SS-DLA"].UTILISATEURS[1][1], "boss@dmcsen.com"); assert.equal(feuillesF["SS-DLA"].UTILISATEURS[1][3], "admin");
+  run(`setFiliale_("dmc")`);
+
+  // Création d'une filiale : nouveau classeur, administrateur du groupe en premier compte, magasins à saisir
+  run(`ensureSheetsExist = function() { var id = ssId_(); __feuilles[id] = __feuilles[id] || {}; __feuilles[id].UTILISATEURS = __feuilles[id].UTILISATEURS || []; };`);
+  ctx.SpreadsheetApp.create = (nom) => { ctx.__nomClasseur = nom; feuillesF["SS-NEW"] = {}; return { getId: () => "SS-NEW", getUrl: () => "https://docs.google.com/spreadsheets/d/SS-NEW", getSheetByName: () => null, getSheets: () => [], deleteSheet() {} }; };
+  assert.throws(() => run(`creerFiliale({ acteurEmail: "com@dmcsen.com", nom: "Test" })`), /administrateur du groupe/);
+  assert.throws(() => run(`creerFiliale({ acteurEmail: "boss@dmcsen.com", nom: "ABJ" })`), /existe déjà/);
+  assert.throws(() => run(`creerFiliale({ acteurEmail: "boss@dmcsen.com", nom: " " })`), /Nom de la filiale/);
+  const cree = J(run(`creerFiliale({ acteurEmail: "boss@dmcsen.com", acteurNom: "Boss", nom: "Filiale Côte d'Ivoire" })`));
+  assert.equal(cree.id, "filiale-cote-d-ivoire"); assert.match(ctx.__nomClasseur, /Côte d'Ivoire/);
+  assert.equal(run("FILIALE_ID_"), "dmc", "le contexte revient à la filiale d'origine");
+  assert.ok(J(run("getFilialesPubliques()")).some((f) => f.id === "filiale-cote-d-ivoire"));
+  const nu = feuillesF["SS-NEW"].UTILISATEURS;
+  assert.equal(nu[0][1], "Email"); assert.equal(nu[1][1], "boss@dmcsen.com"); assert.equal(nu[1][3], "admin"); assert.equal(nu.length, 2, "aucun compte DMC copié");
+  assert.ok(feuillesF["SS-NEW"].FILIALE_MAGASINS, "feuille des magasins prête à être remplie");
+
+  // Modification : le lien Chat doit venir de Google ; la principale ne se désactive pas
+  assert.throws(() => run(`modifierFiliale({ acteurEmail: "boss@dmcsen.com", id: "abj", webhook: "http://evil.example/x" })`), /https:\/\/chat\.googleapis\.com/);
+  run(`modifierFiliale({ acteurEmail: "boss@dmcsen.com", id: "dmc", actif: false })`);
+  assert.equal(J(run("getFilialesPubliques()")).some((f) => f.id === "dmc"), true, "la filiale principale reste active");
+  run(`modifierFiliale({ acteurEmail: "boss@dmcsen.com", id: "abj", actif: false })`);
+  assert.throws(() => run(`setFiliale_("abj")`), /désactivée/);
+  run(`modifierFiliale({ acteurEmail: "boss@dmcsen.com", id: "abj", actif: true, nom: "Abidjan Groupe" })`);
+  assert.equal(J(run("getFilialesPubliques()")).find((f) => f.id === "abj").nom, "Abidjan Groupe");
+
+  // Tâches planifiées : une passe par filiale active, une erreur n'arrête pas les autres
+  const vus = []; ctx.__vus = vus;
+  run(`pourChaqueFiliale_(function() { __vus.push(FILIALE_ID_); if (FILIALE_ID_ === "abj") throw new Error("boum"); }, "test")`);
+  assert.deepEqual(vus, ["dmc", "abj", "dla", "filiale-cote-d-ivoire"]); assert.equal(run("FILIALE_ID_"), "dmc");
+  assert.equal(run(`filialeSlug_("Filiale Côte d'Ivoire !")`), "filiale-cote-d-ivoire");
+  // Connexion Google directe dans une filiale : l'administrateur du groupe y est reçu (compte créé), pas un inconnu
+  ctx.UrlFetchApp = { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify({ email: ctx.__gmail, email_verified: "true", name: "Quelqu'un" }) }) };
+  ctx.__gmail = "boss@dmcsen.com";
+  const direct = J(run(`(function() { setFiliale_("dla"); try { return googleLogin({ credential: "x" }); } finally { setFiliale_("dmc"); } })()`));
+  assert.equal(direct.role, "admin", "administrateur du groupe accepté dans la filiale");
+  ctx.__gmail = "inconnu@gmail.com";
+  const refus = J(run(`(function() { setFiliale_("dla"); try { return googleLogin({ credential: "x" }); } finally { setFiliale_("dmc"); } })()`));
+  assert.match(refus.error || "", /n'est pas autorisé/, "un inconnu reste refusé");
+  console.log("✓ filiales : classeur, jeton, caches, réglages, sites, magasins, groupe : OK");
+}

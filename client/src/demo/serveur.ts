@@ -16,6 +16,7 @@ import type { FriseLivraison, NonConformite } from "@/api/appsScript";
 import { calculerDatePrevueLocale } from "@/lib/flotte";
 import { FLOTTE_SOUS_MENU, VUES_FLOTTE_SIMPLE_DEFAUT } from "@/lib/nav";
 import { categorieZone, siteDeZone } from "@/lib/portee";
+import { MAGASINS_DMC } from "@/types/magasins";
 import { CHAUFFEURS, CLIENTS, SITE_DAKAR, SITE_DIAM, telephoneClient } from "./donnees";
 import { CATEGORIES_DEP, pilotageDemo } from "./pilotage";
 import { JOURNAL_LIBELLES, apercuDemo, journalDemo, journaliserDemo, pushDemo, sauvegardesDemo, TYPES_PUSH_VALIDES } from "./securite";
@@ -1150,6 +1151,16 @@ async function traiter(action: string, p: any): Promise<any> {
       sauver();
       return { ok: true };
     }
+    // ── Filiales (démonstration : une seule filiale, les modifications ne sont pas conservées) ──
+    case "getFilialesPubliques": return [{ id: "dmc", nom: "DMC Sénégal" }];
+    case "getSitesFiliale": return { ok: true, sites: ["Dakar", "Diamniadio"] };
+    case "getConfigFiliale":
+      return { ok: true, id: "dmc", nom: "DMC Sénégal", principale: true, sites: ["Dakar", "Diamniadio"], magasins: MAGASINS_DMC,
+        types: [{ zone: "Parc Acier", court: "Parc" }, { zone: "Showroom", court: "Showroom" }, { zone: "Dépôt Quincaillerie", court: "Dépôt" }, { zone: "SAV", court: "Atelier SAV" }],
+        adminGroupe: true };
+    case "getFilialesAdmin": return [{ id: "dmc", nom: "DMC Sénégal", principale: true, actif: true, emailAdmin: "", webhookDefini: false, ssId: "", ssUrl: "" }];
+    case "setMagasinsFiliale": case "creerFiliale": case "modifierFiliale": case "basculerFiliale":
+      throw new Error("Non disponible en mode démonstration : les filiales se gèrent sur la vraie plateforme.");
     case "programmerLivraison": {
       const e = expParId(p.expId);
       if (!e.attenteMotif) throw new Error("Cette livraison est déjà programmée.");

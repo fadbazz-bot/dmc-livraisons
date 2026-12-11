@@ -244,10 +244,20 @@ function handleRequest(e) {
       parsedParams[k] = v;
     });
     const params = Object.assign({}, parsedParams, body);
+    setFiliale_(params.filiale);   // filiale demandée (sans paramètre : la principale) ; un jeton valide la remplace ensuite
     const routes = {
       // Auth
       "googleLogin":            () => avecJeton_(googleLogin(params)),
       "pinLogin":                () => avecJeton_(pinLogin(params)),
+      // Filiales
+      "getFilialesPubliques":   () => getFilialesPubliques(),
+      "getSitesFiliale":        () => ({ ok: true, sites: sitesFiliale_() }),
+      "getConfigFiliale":       () => getConfigFiliale(params),
+      "setMagasinsFiliale":     () => setMagasinsFiliale(params),
+      "getFilialesAdmin":       () => getFilialesAdmin(params),
+      "creerFiliale":           () => creerFiliale(params),
+      "modifierFiliale":        () => modifierFiliale(params),
+      "basculerFiliale":        () => basculerFiliale(params),
       // Commandes
       "getCommandes":           () => getCommandes(params),
       "createCommande":         () => createCommande(params),
@@ -488,13 +498,273 @@ function jsonResponse(data, status) {
 
 // ─── SHEETS HELPERS ────────────────────────────────────────────────────────────
 
+// ═══════════════════════════════════════════════════════════════════════════════════════
+//  FILIALES : même application, un classeur Google par filiale
+//  - La filiale « dmc » (DMC Sénégal) est la filiale principale : rien ne change pour elle.
+//  - Le contexte (filiale en cours) est fixé au début de chaque requête (jeton de session ou paramètre « filiale »).
+//  - Tout ce qui est propre à une filiale (classeur, caches, réglages, webhook Chat, magasins) passe par les aides ci-dessous.
+//  - Le registre des filiales est dans la propriété de script FILIALES (JSON) : jamais dans Git.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+
+const FILIALE_PRINCIPALE = "dmc";
+let FILIALE_ID_ = FILIALE_PRINCIPALE;
+let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
+// Réglages qui sont propres à chaque filiale (les autres, comme les secrets de session, sont communs au groupe)
+const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
+  "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
+  "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID"];
+
+/** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
+const TYPES_MAGASIN = [
+  { zone: "Parc Acier", court: "Parc" }, { zone: "Showroom", court: "Showroom" },
+  { zone: "Dépôt Quincaillerie", court: "Dépôt" }, { zone: "SAV", court: "Atelier SAV" },
+];
+const MAGASINS_DMC_DEFAUT = [
+  { id: "parc_dakar", label: "Parc Dakar", site: "Dakar", zone: "Parc Acier", email: "livraison.parc.dkr@dmcsen.com" },
+  { id: "parc_diam", label: "Parc Diamniadio", site: "Diamniadio", zone: "Parc Acier", email: "livraison.parc.diamniadio@dmcsen.com" },
+  { id: "showroom_dakar", label: "Showroom Dakar", site: "Dakar", zone: "Showroom", email: "comptoir.dkr@dmcsen.com" },
+  { id: "showroom_diam", label: "Showroom Diamniadio", site: "Diamniadio", zone: "Showroom", email: "comptoir.diam@dmcsen.com" },
+  { id: "depot_dakar", label: "Dépôt Dakar", site: "Dakar", zone: "Dépôt Quincaillerie", email: "depot_quincaillerie_mco1@dmcsen.com" },
+  { id: "depot_diam", label: "Dépôt Diamniadio", site: "Diamniadio", zone: "Dépôt Quincaillerie", email: "depot.diamniadio@dmcsen.com" },
+  { id: "atelier_sav_diam", label: "Atelier SAV Diamniadio", site: "Diamniadio", zone: "SAV", email: "sav@dmcsen.com" },
+  { id: "atelier_sav_col", label: "Atelier SAV Colobane", site: "Dakar", zone: "SAV", email: "technicien@dmcsen.com" },
+];
+
+function filialesBrutes_() {
+  let l = [];
+  try { l = JSON.parse(PropertiesService.getScriptProperties().getProperty("FILIALES") || "[]"); } catch (e) { l = []; }
+  return Array.isArray(l) ? l : [];
+}
+function filialesEcrire_(l) {
+  PropertiesService.getScriptProperties().setProperty("FILIALES", JSON.stringify(l));
+  FILIALE_REG_ = null;
+}
+/** Registre complet : la filiale principale d'abord (réglages éventuels surchargés), puis les autres. */
+function filialesRegistre_() {
+  if (FILIALE_REG_) return FILIALE_REG_;
+  const brutes = filialesBrutes_();
+  const surcharge = brutes.filter(function(f) { return f && f.id === FILIALE_PRINCIPALE; })[0] || {};
+  const principale = { id: FILIALE_PRINCIPALE, nom: surcharge.nom || "DMC Sénégal", ssId: CONFIG.SPREADSHEET_ID,
+    webhook: surcharge.webhook || CONFIG.CHAT_WEBHOOK, emailAdmin: surcharge.emailAdmin || CONFIG.EMAIL_ADMIN, actif: true, principale: true };
+  FILIALE_REG_ = [principale].concat(brutes.filter(function(f) { return f && f.id && f.id !== FILIALE_PRINCIPALE && f.ssId; }));
+  return FILIALE_REG_;
+}
+function filialeParId_(id) {
+  const i = String(id || FILIALE_PRINCIPALE).trim().toLowerCase() || FILIALE_PRINCIPALE;
+  return filialesRegistre_().filter(function(f) { return f.id === i; })[0] || null;
+}
+/** Fixe la filiale en cours pour la suite de l'exécution. */
+function setFiliale_(id) {
+  const f = filialeParId_(id);
+  if (!f) throw new Error("Filiale inconnue : " + id);
+  if (f.actif === false) throw new Error("Cette filiale est désactivée : contactez l'administrateur du groupe.");
+  FILIALE_ID_ = f.id;
+  return f;
+}
+function filialeCourante_() { return filialeParId_(FILIALE_ID_) || filialeParId_(FILIALE_PRINCIPALE); }
+function ssId_() { return filialeCourante_().ssId; }
+function estPrincipale_() { return FILIALE_ID_ === FILIALE_PRINCIPALE; }
+function webhookChat_() { return filialeCourante_().webhook || ""; }
+function emailAdmin_() { return filialeCourante_().emailAdmin || ""; }
+/** Adresse du site pour les liens envoyés par message ou par e-mail (la filiale est portée par ?f=). */
+function frontUrl_() { return CONFIG.FRONTEND_URL + (estPrincipale_() ? "" : "?f=" + encodeURIComponent(FILIALE_ID_)); }
+function lienSuivi_(token) { return frontUrl_() + "#/suivi/" + token; }
+function lienRdv_(token) { return frontUrl_() + "#/rdv/" + token; }
+
+/** Réglages de script : ceux propres à une filiale reçoivent le suffixe « @id » (la principale garde les noms d'origine). */
+function propsF_() {
+  const raw = PropertiesService.getScriptProperties();
+  const suffixe = estPrincipale_() ? "" : "@" + FILIALE_ID_;
+  const cle = function(c) { return suffixe && PROPS_PAR_FILIALE_.indexOf(c) !== -1 ? c + suffixe : c; };
+  return {
+    getProperty: function(c) { return raw.getProperty(cle(c)); },
+    setProperty: function(c, v) { return raw.setProperty(cle(c), v); },
+    deleteProperty: function(c) { return raw.deleteProperty(cle(c)); },
+  };
+}
+/** Cache de script : clés préfixées par la filiale (sauf la principale) pour ne jamais mélanger deux classeurs. */
+function cacheF_() {
+  const c = CacheService.getScriptCache();
+  const k = function(x) { return estPrincipale_() ? x : FILIALE_ID_ + ":" + x; };
+  return {
+    get: function(x) { return c.get(k(x)); },
+    put: function(x, v, t) { return c.put(k(x), v, t); },
+    remove: function(x) { return c.remove(k(x)); },
+  };
+}
+/** Lance une tâche planifiée pour chaque filiale active (une erreur dans l'une n'arrête pas les autres). */
+function pourChaqueFiliale_(tache, nom) {
+  const avant = FILIALE_ID_;
+  filialesRegistre_().filter(function(f) { return f.actif !== false; }).forEach(function(f) {
+    try { FILIALE_ID_ = f.id; tache(); }
+    catch (e) { console.error((nom || "tâche") + " [" + f.id + "] : " + (e && e.message)); }
+  });
+  FILIALE_ID_ = avant;
+}
+
+// ── Sites et magasins de la filiale ──────────────────────────────────────────────────
+const COL_MAG_FIL = { ID: 1, LABEL: 2, SITE: 3, ZONE: 4, EMAIL: 5, ACTIF: 6 };
+function magasinsFiliale_() {
+  let l = [];
+  try {
+    const sh = getSheet("FILIALE_MAGASINS");
+    if (sh) l = rows_(sh, COL_MAG_FIL).filter(function(r) { return r.ID && r.LABEL && r.ACTIF !== false && String(r.ACTIF).toUpperCase() !== "FALSE"; })
+      .map(function(r) { return { id: String(r.ID), label: String(r.LABEL), site: String(r.SITE), zone: String(r.ZONE), email: String(r.EMAIL || "") }; });
+  } catch (e) { l = []; }
+  if (!l.length && estPrincipale_()) return MAGASINS_DMC_DEFAUT.slice();
+  return l;
+}
+function sitesFiliale_() {
+  const vus = [];
+  magasinsFiliale_().forEach(function(m) { if (m.site && vus.indexOf(m.site) === -1) vus.push(m.site); });
+  return vus;
+}
+function typeMagasinCourt_(zone) {
+  const t = TYPES_MAGASIN.filter(function(x) { return x.zone === zone; })[0];
+  return t ? t.court : String(zone || "");
+}
+function getConfigFiliale(params) {
+  const f = filialeCourante_();
+  return { ok: true, id: f.id, nom: f.nom, principale: !!f.principale, sites: sitesFiliale_(), magasins: magasinsFiliale_(), types: TYPES_MAGASIN,
+    adminGroupe: !!(params && params.acteurEmail && estAdminGroupe_(params.acteurEmail)) };
+}
+/** Enregistre la liste des magasins de la filiale en cours (admin de la filiale). Chaque magasin = un site + un type. */
+function setMagasinsFiliale(params) {
+  let l = params.magasins;
+  if (typeof l === "string") { try { l = JSON.parse(l); } catch (e) { l = null; } }
+  if (!Array.isArray(l) || !l.length) throw new Error("Au moins un magasin est nécessaire");
+  const types = TYPES_MAGASIN.map(function(t) { return t.zone; });
+  const vus = {}, propres = [];
+  l.forEach(function(m) {
+    const site = String((m && m.site) || "").replace(/\s+/g, " ").trim();
+    const zone = String((m && m.zone) || "").trim();
+    if (!site) throw new Error("Chaque magasin doit avoir un site");
+    if (types.indexOf(zone) === -1) throw new Error("Type de magasin inconnu : " + zone);
+    let label = String((m && m.label) || "").replace(/\s+/g, " ").trim() || (typeMagasinCourt_(zone) + " " + site);
+    // Le nom contient toujours le site : c'est ainsi que l'application rattache une livraison à son site
+    if (label.toLowerCase().indexOf(site.toLowerCase()) === -1) label = label + " " + site;
+    if (vus[label.toLowerCase()]) throw new Error("Deux magasins portent le même nom : " + label);
+    vus[label.toLowerCase()] = true;
+    const email = String((m && m.email) || "").trim().toLowerCase();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) throw new Error("Adresse e-mail invalide : " + email);
+    propres.push([String((m && m.id) || "") || genId(), label, site, zone, email, true]);
+  });
+  const sh = getSheet("FILIALE_MAGASINS");
+  if (!sh) throw new Error("Feuille FILIALE_MAGASINS introuvable");
+  sh.clear();
+  sh.appendRow(["ID", "Label", "Site", "Zone", "Email", "Actif"]);
+  propres.forEach(function(r) { sh.appendRow(r); });
+  return getConfigFiliale();
+}
+
+// ── Administration des filiales ──────────────────────────────────────────────────────
+/** Le « groupe » : les administrateurs de la filiale principale peuvent ouvrir et parcourir toutes les filiales. */
+function estAdminGroupe_(email) {
+  const avant = FILIALE_ID_;
+  try {
+    FILIALE_ID_ = FILIALE_PRINCIPALE;
+    const e = String(email || "").toLowerCase();
+    return rows_(getSheet("UTILISATEURS"), COL_USR).some(function(u) {
+      return u.EMAIL && String(u.EMAIL).toLowerCase() === e && u.ROLE === "admin" && (u.ACTIF === true || String(u.ACTIF).toUpperCase() === "TRUE");
+    });
+  } finally { FILIALE_ID_ = avant; }
+}
+function exigerAdminGroupe_(params) {
+  if (!estAdminGroupe_(params.acteurEmail)) throw new Error("Réservé à l'administrateur du groupe (filiale principale)");
+}
+/** Liste publique (écran de connexion) : seulement l'identifiant et le nom. */
+function getFilialesPubliques() {
+  return filialesRegistre_().filter(function(f) { return f.actif !== false; }).map(function(f) { return { id: f.id, nom: f.nom }; });
+}
+function getFilialesAdmin(params) {
+  exigerAdminGroupe_(params);
+  return filialesRegistre_().map(function(f) {
+    return { id: f.id, nom: f.nom, principale: !!f.principale, actif: f.actif !== false, emailAdmin: f.emailAdmin || "",
+      webhookDefini: !!f.webhook, ssId: f.ssId, ssUrl: "https://docs.google.com/spreadsheets/d/" + f.ssId + "/edit" };
+  });
+}
+function filialeSlug_(nom) {
+  return String(nom || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").substring(0, 24);
+}
+/** Crée une filiale : un nouveau classeur Google, ses feuilles, et l'administrateur qui la crée comme premier compte. */
+function creerFiliale(params) {
+  exigerAdminGroupe_(params);
+  const nom = String(params.nom || "").replace(/\s+/g, " ").trim();
+  if (nom.length < 2) throw new Error("Nom de la filiale requis");
+  const id = filialeSlug_(params.id || nom);
+  if (!id) throw new Error("Nom invalide : utilisez des lettres ou des chiffres");
+  if (filialeParId_(id)) throw new Error("Une filiale « " + id + " » existe déjà");
+  const emailAdmin = String(params.emailAdmin || params.acteurEmail || "").trim().toLowerCase();
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let ss, avant = FILIALE_ID_;
+  try {
+    ss = SpreadsheetApp.create("DMC Livraisons — " + nom);
+    const brutes = filialesBrutes_();
+    brutes.push({ id: id, nom: nom, ssId: ss.getId(), webhook: "", emailAdmin: emailAdmin, actif: true, creeLe: now(), creePar: String(params.acteurEmail || "") });
+    filialesEcrire_(brutes);
+    setFiliale_(id);
+    ensureSheetsExist();
+    initialiserFiliale_(params.acteurEmail, params.acteurNom);
+    ["Feuille 1", "Sheet1"].forEach(function(n) { const x = ss.getSheetByName(n); if (x && ss.getSheets().length > 1) ss.deleteSheet(x); });
+  } finally { FILIALE_ID_ = avant; lock.releaseLock(); }
+  return { ok: true, id: id, nom: nom, ssId: ss.getId(), ssUrl: ss.getUrl() };
+}
+/** Premier remplissage d'une filiale : l'administrateur du groupe en est le premier utilisateur, plus les magasins à saisir. */
+function initialiserFiliale_(email, nom) {
+  const sh = getSheet("UTILISATEURS");
+  if (sh.getLastRow() === 0) sh.appendRow(["ID", "Email", "Nom", "Role", "Site", "Zone", "Actif", "PIN", "ChatUserId", "SuperviseurFlotte", "NiveauFlotte"]);
+  const deja = rows_(sh, COL_USR).some(function(u) { return u.EMAIL && String(u.EMAIL).toLowerCase() === String(email).toLowerCase(); });
+  if (!deja) sh.appendRow([genId(), String(email).toLowerCase(), nom || String(email).split("@")[0], "admin", "", "", true, "", "", false, ""]);
+  initSheets();   // motifs par défaut, en-têtes
+  let mag = getSheet("FILIALE_MAGASINS");
+  if (!mag) { mag = SpreadsheetApp.openById(ssId_()).insertSheet("FILIALE_MAGASINS"); }
+  if (mag.getLastRow() === 0) mag.appendRow(["ID", "Label", "Site", "Zone", "Email", "Actif"]);
+}
+function modifierFiliale(params) {
+  exigerAdminGroupe_(params);
+  const f = filialeParId_(params.id);
+  if (!f) throw new Error("Filiale inconnue");
+  const brutes = filialesBrutes_();
+  let e = brutes.filter(function(x) { return x && x.id === f.id; })[0];
+  if (!e) { e = { id: f.id }; brutes.push(e); }
+  if (params.nom !== undefined) { const n = String(params.nom).replace(/\s+/g, " ").trim(); if (n.length < 2) throw new Error("Nom trop court"); e.nom = n; }
+  if (params.webhook !== undefined) {
+    const w = String(params.webhook).trim();
+    if (w && w.indexOf("https://chat.googleapis.com/") !== 0) throw new Error("Le lien Google Chat doit commencer par https://chat.googleapis.com/");
+    e.webhook = w;
+  }
+  if (params.emailAdmin !== undefined) e.emailAdmin = String(params.emailAdmin).trim().toLowerCase();
+  if (params.actif !== undefined && !f.principale) e.actif = params.actif === true || String(params.actif) === "true";
+  filialesEcrire_(brutes);
+  return { ok: true };
+}
+/** L'administrateur du groupe passe d'une filiale à l'autre : nouveau jeton de session dans la filiale demandée. */
+function basculerFiliale(params) {
+  exigerAdminGroupe_(params);
+  const cible = setFiliale_(params.filiale);
+  const email = String(params.acteurEmail).toLowerCase();
+  const sh = getSheet("UTILISATEURS");
+  let u = rows_(sh, COL_USR).filter(function(x) { return x.EMAIL && String(x.EMAIL).toLowerCase() === email; })[0];
+  if (!u) {
+    initialiserFiliale_(email, params.acteurNom);
+    u = rows_(sh, COL_USR).filter(function(x) { return x.EMAIL && String(x.EMAIL).toLowerCase() === email; })[0];
+  } else if (u.ROLE !== "admin" || !(u.ACTIF === true || String(u.ACTIF).toUpperCase() === "TRUE")) {
+    sh.getRange(u._row, COL_USR.ROLE).setValue("admin"); sh.getRange(u._row, COL_USR.ACTIF).setValue(true);
+    cacheF_().remove("su_" + email);
+  }
+  u = rows_(sh, COL_USR).filter(function(x) { return x.EMAIL && String(x.EMAIL).toLowerCase() === email; })[0];
+  const acces = accesFlotteDe_(u);
+  return avecJeton_({ id: u.ID, email: u.EMAIL, nom: u.NOM, role: u.ROLE, site: u.SITE, zone: u.ZONE,
+    niveauFlotte: acces.niveau, vuesFlotte: acces.vues, adminGroupe: true });
+}
+
 function getSheet(name) {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(ssId_());
   return ss.getSheetByName(name);
 }
 
 function ensureSheetsExist() {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(ssId_());
   const needed = [
     "COMMANDES","EXPEDITIONS","UTILISATEURS","MOTIFS_RETARD","EVENEMENTS","MEDIAS","PHOTOS_CHARGEMENT","CORBEILLE","NON_CONFORMITES",
     // Module flotte interne
@@ -532,7 +802,7 @@ function seedSheetHeaders(sh, name) {
       sh.appendRow(headers);
       sh.getRange(1,1,1,headers.length).setBackground("#1a3a5c").setFontColor("#ffffff").setFontWeight("bold");
       sh.setFrozenRows(1);
-      const chauffeurs = [
+      const chauffeurs = !estPrincipale_() ? [] : [
         ["Hafia Seck",       "AA642NB", "Diamniadio", "", true],
         ["Ousmane Keita",    "AA519PA", "",           "", true],
         ["Hery Diallo",      "AA305MW", "",           "", true],
@@ -579,7 +849,7 @@ function seedSheetHeaders(sh, name) {
 }
 
 function initSheets() {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(ssId_());
 
   // COMMANDES
   let sh = ss.getSheetByName("COMMANDES") || ss.insertSheet("COMMANDES");
@@ -610,8 +880,8 @@ function initSheets() {
   if (sh.getLastRow() === 0) {
     sh.appendRow(["ID","Email","Nom","Role","Site","Zone","Actif"]);
     sh.getRange(1,1,1,7).setBackground("#1a3a5c").setFontColor("#ffffff").setFontWeight("bold");
-    // Comptes réels DMC
-    const users = [
+    // Comptes réels DMC (filiale principale uniquement : une nouvelle filiale démarre avec son seul administrateur)
+    const users = !estPrincipale_() ? [] : [
       [genId(),"fadell.bazzouni@dmcsen.com","Fadel Bazzouni","admin","","",true],
       [genId(),"Souleymane.diallo@dmcsen.com","Souleymane Diallo","coordinateur","Dakar","",true],
       [genId(),"comptoir.diam@dmcsen.com","Resp. Showroom Diam","responsable","Diamniadio","Showroom",true],
@@ -765,7 +1035,7 @@ function calculerDateLivraisonPrevue(timestampIso) {
  * `force` = true : ignore le drapeau de cache (page Utilisateurs). Sinon au plus 1 passage / 10 min.
  */
 function normaliserUtilisateurs_(force) {
-  const cache = CacheService.getScriptCache();
+  const cache = cacheF_();
   if (!force && cache.get("USR_NORMALISES")) return;
   const sh = getSheet("UTILISATEURS");
   const last = sh.getLastRow();
@@ -832,7 +1102,7 @@ function googleLogin(params) {
   if (String(tokenInfo.email_verified) !== "true" || !email) {
     return { error: "Adresse e-mail non vérifiée par Google. Connectez-vous avec un autre compte." };
   }
-  var clientAttendu = PropertiesService.getScriptProperties().getProperty("GOOGLE_CLIENT_ID");
+  var clientAttendu = propsF_().getProperty("GOOGLE_CLIENT_ID");
   if (clientAttendu && tokenInfo.aud !== clientAttendu) {
     return { error: "Connexion refusée : jeton Google émis pour une autre application." };
   }
@@ -842,6 +1112,13 @@ function googleLogin(params) {
   var sh = getSheet("UTILISATEURS");
   var users = sheetToObjects(sh, COL_USR);
   var user = users.find(function(u) { return u.EMAIL.toLowerCase() === email && u.ACTIF; });
+
+  // Administrateur du groupe qui se connecte directement à une autre filiale : son compte y est créé (administrateur)
+  if (!user && !estPrincipale_() && estAdminGroupe_(email)) {
+    initialiserFiliale_(email, tokenInfo.name || email);
+    users = sheetToObjects(sh, COL_USR);
+    user = users.find(function(u) { return u.EMAIL.toLowerCase() === email && u.ACTIF; });
+  }
 
   if (!user) {
     return { error: "Votre compte " + email + " n'est pas autorisé. Contactez l'administrateur." };
@@ -985,7 +1262,7 @@ function updateUser(params) {
   if (params.niveauFlotte !== undefined) {
     ensureEnteteUsr_(COL_USR.NIVEAU_FLOTTE, "NiveauFlotte");
     sh.getRange(row, COL_USR.NIVEAU_FLOTTE).setValue(niveauFlotteSaisi_(params.niveauFlotte));
-    try { CacheService.getScriptCache().remove("su_" + String(email || sh.getRange(row, COL_USR.EMAIL).getValue()).toLowerCase()); } catch (e) {}
+    try { cacheF_().remove("su_" + String(email || sh.getRange(row, COL_USR.EMAIL).getValue()).toLowerCase()); } catch (e) {}
   }
   return { ok: true };
 }
@@ -1360,7 +1637,7 @@ function notifierUrgence_(numCmdNav, nomClient, site, commercial, exps) {
             "Magasin(s) : " + exps.map(function(x) { return x.magasinLabel || x.zone; }).join(", ") + "\n" +
             "Demandée par " + commercial +
             (chefs.length ? "\n📣 " + chefs.join(" ") + " — merci d'attribuer un chauffeur et un véhicule aujourd'hui." : "") +
-            "\n👉 https://fadbazz-bot.github.io/dmc-livraisons/#/flotte/aujourdhui"
+            "\n👉 " + frontUrl_() + "#/flotte/aujourdhui"
     });
   } catch (e) { console.error("notifierUrgence_ : " + e.message); }
 }
@@ -1408,6 +1685,10 @@ function serializeCommande(cmd, exps) {
  */
 function zoneToSite(zone) {
   var z = String(zone || "").toLowerCase();
+  // Filiale : le site est celui dont le nom figure dans le nom du magasin (le plus long d'abord : « Saint-Louis » avant « Louis »)
+  var sites = sitesFiliale_().slice().sort(function(a, b) { return b.length - a.length; });
+  for (var i = 0; i < sites.length; i++) { if (z.indexOf(sites[i].toLowerCase()) !== -1) return sites[i]; }
+  if (!estPrincipale_()) return sites.length ? sitesFiliale_()[0] : "";
   if (z.indexOf("diamniadio") !== -1) return "Diamniadio";
   return "Dakar";
 }
@@ -1955,7 +2236,7 @@ const NC_HEADERS = ["ID","Type","ExpId","NumCmd","Client","NumExpedition","Site"
   "RelanceLe","Historique","Motifs","Imputation","ImputeA"];
 
 function ncSheet_() {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(ssId_());
   let sh = ss.getSheetByName("NON_CONFORMITES");
   if (!sh) sh = ss.insertSheet("NON_CONFORMITES");
   if (sh.getLastRow() === 0) {
@@ -2084,7 +2365,7 @@ function ncNotifierOuverture_(type, id, numCmd, client, site, zone, resp, detail
             (numCmd ? "Commande " + numCmd : "") + (client ? " · " + client : "") + " · " + (zone || site || "") + "\n" +
             (detail ? detail + "\n" : "") +
             (resp ? "📣 " + mention(resp) + " — merci d'expliquer sous " + CONFIG.NC_DELAI_JUSTIF_H + " h dans l'appli (menu Non-conformités → À traiter)." : "") +
-            "\n👉 https://fadbazz-bot.github.io/dmc-livraisons/"
+            "\n👉 " + frontUrl_()
     });
   } catch (e) {}
 }
@@ -2617,14 +2898,15 @@ function creerNonConformite(params) {
 // ─── Détection périodique (attente excessive, reprise des retards en cours, relances) ───
 
 function ncBalayageThrottle_() {
-  const cache = CacheService.getScriptCache();
+  const cache = cacheF_();
   if (cache.get("nc_balayage")) return;
   cache.put("nc_balayage", "1", 300); // au plus toutes les 5 minutes
-  ncBalayage();
+  ncBalayage_();
 }
 
 /** Peut aussi être planifiée (déclencheur horaire) : voir installerDeclencheurNC(). */
-function ncBalayage() {
+function ncBalayage() { pourChaqueFiliale_(ncBalayage_, "ncBalayage"); }
+function ncBalayage_() {
   const exps = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP);
   const tNow = Date.now();
   const limiteReprise = tNow - 30 * 86400000;
@@ -2705,7 +2987,7 @@ function ncRelances_() {
       parResp[k].slice(0, 6).map(function(n) { return (n.NUM_CMD || n.NUM_EXPEDITION || n.ID) + " (" + ((NC_TYPES[n.TYPE] || {}).label || n.TYPE) + ")"; }).join(", ") +
       (parResp[k].length > 6 ? " … +" + (parResp[k].length - 6) : "") + "\n";
   });
-  txt += "👉 https://fadbazz-bot.github.io/dmc-livraisons/";
+  txt += "👉 " + frontUrl_();
   try { sendChatMessage({ text: txt }); } catch (e) {}
 }
 
@@ -2836,7 +3118,7 @@ function coordClasserNc_(expId, types, texte, par) {
 }
 
 function coordNotifier_(texte) {
-  try { sendChatMessage({ text: texte + "\n👉 https://fadbazz-bot.github.io/dmc-livraisons/" }); } catch (e) {}
+  try { sendChatMessage({ text: texte + "\n👉 " + frontUrl_() }); } catch (e) {}
 }
 
 function coordNumero_(exp) {
@@ -3558,7 +3840,7 @@ function safeDriveName_(s, max) {
 }
 
 function getPhotosRootFolder_() {
-  const props = PropertiesService.getScriptProperties();
+  const props = propsF_();
   const id = CONFIG.DRIVE_ROOT_FOLDER_ID || props.getProperty("DRIVE_ROOT_ID");
   if (id) {
     try { return DriveApp.getFolderById(id); } catch (e) { /* dossier supprimé → on recrée */ }
@@ -4163,7 +4445,7 @@ function jalonSortieShowroom(params) {
 function notifySaisieCode(exp, acteurNom, ts, preuve, plaqueConforme, delaiRapide) {
   const heure = new Date(ts).toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
   const chefMention = exp.CHEF_POSTE_EMAIL ? mention(exp.CHEF_POSTE_EMAIL) : "";
-  const FRONTEND_URL = "https://fadbazz-bot.github.io/dmc-livraisons/";
+  const FRONTEND_URL = frontUrl_();
 
   sendChatMessage({
     text: `🔓 *Client au magasin — chargement en cours* — *${exp.NUM_EXPEDITION || exp.ID}* (${exp.ZONE})\n` +
@@ -4184,7 +4466,7 @@ function notifySaisieCode(exp, acteurNom, ts, preuve, plaqueConforme, delaiRapid
 function notifyReliquatCree(expOrigine, cmd, reliquat, acteurNom, ts) {
   const heure = new Date(ts).toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
   const commercialMention = cmd.COMMERCIAL_EMAIL ? mention(cmd.COMMERCIAL_EMAIL) : "";
-  const FRONTEND_URL = "https://fadbazz-bot.github.io/dmc-livraisons/";
+  const FRONTEND_URL = frontUrl_();
 
   sendChatMessage({
     text: `📦 *Chargement partiel — reliquat créé* (${expOrigine.ZONE})\n` +
@@ -4580,7 +4862,7 @@ function getUserId(email) {
   }
 
   // Méthode 2 : ScriptProperties cache (rempli par precacheAllUserIds)
-  const props = PropertiesService.getScriptProperties();
+  const props = propsF_();
   const cacheKey = "chat_uid_" + email_clean;
   const cached = props.getProperty(cacheKey);
   if (cached) return cached;
@@ -4683,7 +4965,8 @@ function precacheAllUserIds() {
 
 function sendChatMessage(payload) {
   try {
-    UrlFetchApp.fetch(CONFIG.CHAT_WEBHOOK, {
+    if (!webhookChat_()) return;
+    UrlFetchApp.fetch(webhookChat_(), {
       method: "post",
       contentType: "application/json",
       payload: JSON.stringify(payload),
@@ -4871,7 +5154,7 @@ function notifyEntreeSiteBatch(exps, cmdsCache, acteurNom, acteurEmail, ts, plaq
 function notifyChargementFini(exp, acteurNom, ts) {
   const heure = new Date(ts).toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
   const chefMention = exp.CHEF_POSTE_EMAIL ? mention(exp.CHEF_POSTE_EMAIL) : "";
-  const FRONTEND_URL = "https://fadbazz-bot.github.io/dmc-livraisons/";
+  const FRONTEND_URL = frontUrl_();
 
   sendChatMessage({
     text: `✅ *Chargement validé* — *${exp.ID}* (${exp.ZONE})\n` +
@@ -4890,7 +5173,7 @@ function notifyChargementFini(exp, acteurNom, ts) {
 function notifySortieSite(exp, acteurNom, ts, duree, enRetard) {
   const emoji = enRetard ? "🔴" : "🟢";
   const heure = new Date(ts).toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
-  const FRONTEND_URL = "https://fadbazz-bot.github.io/dmc-livraisons/";
+  const FRONTEND_URL = frontUrl_();
   let retardText = "";
   if (enRetard) {
     const lienJustif = FRONTEND_URL + "#justificatifs";
@@ -4910,7 +5193,7 @@ function notifySortieSite(exp, acteurNom, ts, duree, enRetard) {
 
   // Email au commercial et admin
   try {
-    const targets = [exp.COMMERCIAL_EMAIL, CONFIG.EMAIL_ADMIN].filter(Boolean);
+    const targets = [exp.COMMERCIAL_EMAIL, emailAdmin_()].filter(Boolean);
     const dedup = [...new Set(targets)];
     const statutText = enRetard ? `⚠️ RETARD (${duree} min) — justification requise` : `✅ Dans les délais (${duree} min)`;
     dedup.forEach(to => {
@@ -4930,7 +5213,7 @@ function notifySortieSite(exp, acteurNom, ts, duree, enRetard) {
 function notifySortieShowroom(exp, acteurNom, ts, duree, enRetard) {
   const emoji = enRetard ? "🔴" : "🟢";
   const heure = new Date(ts).toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
-  const FRONTEND_URL = "https://fadbazz-bot.github.io/dmc-livraisons/";
+  const FRONTEND_URL = frontUrl_();
   let retardText = "";
   if (enRetard) {
     const lienJustif = FRONTEND_URL + "#justificatifs";
@@ -4950,7 +5233,7 @@ function notifySortieShowroom(exp, acteurNom, ts, duree, enRetard) {
 
   // Email au commercial et admin
   try {
-    const targets = [exp.COMMERCIAL_EMAIL, CONFIG.EMAIL_ADMIN].filter(Boolean);
+    const targets = [exp.COMMERCIAL_EMAIL, emailAdmin_()].filter(Boolean);
     const dedup = [...new Set(targets)];
     const statutText = enRetard ? `⚠️ RETARD (${duree} min) — justification requise` : `✅ Dans les délais (${duree} min)`;
     dedup.forEach(to => {
@@ -4967,7 +5250,7 @@ function notifySortieShowroom(exp, acteurNom, ts, duree, enRetard) {
 function notifyT3(exp, acteurNom, ts, plaque, numeroBL, duree, enRetard) {
   const emoji = enRetard ? "🔴" : "🟢";
   const heure = new Date(ts).toLocaleTimeString("fr-FR", {hour:"2-digit", minute:"2-digit"});
-  const FRONTEND_URL = "https://fadbazz-bot.github.io/dmc-livraisons/";
+  const FRONTEND_URL = frontUrl_();
   let retardText = "";
   if (enRetard) {
     const lienJustif = FRONTEND_URL + "#justificatifs";
@@ -6196,7 +6479,7 @@ const COL_JOURNEE = { ID:1, CHAUFFEUR_ID:2, DATE:3, DEBUT:4, FIN:5, DEBUT_LAT:6,
 const JOURNEE_HEADERS = ["ID","ChauffeurId","Date","Debut","Fin","DebutLat","DebutLon","FinLat","FinLon","KmReel"];
 
 function chauffeurFeuille_(nom, headers, colsTexte) {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(ssId_());
   let sh = ss.getSheetByName(nom);
   if (!sh) sh = ss.insertSheet(nom);
   if (sh.getLastRow() === 0) {
@@ -6270,7 +6553,7 @@ function gpsAlleger_(pts, pasM, max) {
 // ── Clé, chauffeurs, appareils ─────────────────────────────────────────────────
 
 function gpsCle_() {
-  const props = PropertiesService.getScriptProperties();
+  const props = propsF_();
   let k = props.getProperty("GPS_KEY");
   if (!k) { k = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, "").substring(0, 28); props.setProperty("GPS_KEY", k); }
   return k;
@@ -6295,7 +6578,7 @@ function chauffeurParEmail_(email) {
 }
 function chauffeurParCode_(code) {
   const c = String(code || "").toUpperCase();
-  const cache = CacheService.getScriptCache();
+  const cache = cacheF_();
   let map = null;
   try { map = JSON.parse(cache.get("gps_codes") || "null"); } catch (e) { map = null; }
   if (!map) {
@@ -6311,7 +6594,7 @@ function chauffeurParCode_(code) {
 const GPS_HEADERS = ["Ts", "Code", "Lat", "Lon", "PrecisionM", "VitesseKmh", "Cap", "Batterie", "Simule", "RecuLe"];
 
 function gpsClasseur_() {
-  const props = PropertiesService.getScriptProperties();
+  const props = propsF_();
   const id = props.getProperty("TRACES_SS_ID");
   if (id) { try { return SpreadsheetApp.openById(id); } catch (e) { /* supprimé → on recrée */ } }
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -6365,7 +6648,7 @@ function gpsRecevoir(params) {
   const sh = gpsFeuilleJour_(ts, true);
   sh.appendRow([new Date(ts).toISOString(), code, lat, lon, isFinite(acc) ? acc : "", isFinite(kmh) ? Math.round(kmh * 10) / 10 : "",
     params.bearing !== undefined ? parseFloat(params.bearing) || "" : "", params.batt !== undefined ? parseFloat(params.batt) || "" : "", mock ? 1 : 0, now()]);
-  const cache = CacheService.getScriptCache();
+  const cache = cacheF_();
   const k = "gpsl_" + code;
   let prev = null;
   try { prev = JSON.parse(cache.get(k) || "null"); } catch (e) {}
@@ -6418,7 +6701,7 @@ function gpsStats_(pts) {
 
 function gpsDernierePosition_(code) {
   try {
-    const v = JSON.parse(CacheService.getScriptCache().get("gpsl_" + code) || "null");
+    const v = JSON.parse(cacheF_().get("gpsl_" + code) || "null");
     if (v) return v;
   } catch (e) {}
   const sh = gpsFeuilleJour_(Date.now(), false);
@@ -6435,7 +6718,8 @@ function gpsDernierePosition_(code) {
 }
 
 /** Supprime les feuilles de traces plus anciennes que la durée de conservation. */
-function gpsNettoyer() {
+function gpsNettoyer() { pourChaqueFiliale_(gpsNettoyer_, "gpsNettoyer"); }
+function gpsNettoyer_() {
   const ss = gpsClasseur_();
   const limite = gpsNomJour_(Date.now() - CONFIG.GPS_CONSERVATION_JOURS * 86400000);
   let n = 0;
@@ -7020,7 +7304,7 @@ function chauffeurDe_(params) {
 function destinatairesFlotte_() {
   const l = rows_(getSheet("UTILISATEURS"), COL_USR)
     .filter(function(u) { return u.ACTIF && u.EMAIL && u.ROLE === "chef_flotte"; }).map(function(u) { return String(u.EMAIL).toLowerCase(); });
-  if (CONFIG.EMAIL_ADMIN) l.push(String(CONFIG.EMAIL_ADMIN).toLowerCase());
+  if (emailAdmin_()) l.push(String(emailAdmin_()).toLowerCase());
   return l.filter(function(x, i) { return l.indexOf(x) === i; });
 }
 
@@ -7031,13 +7315,13 @@ const ALERTE_EMOJI = { GPS_COUPE: "📡", ARRET_PROLONGE: "⏸️", TRAJET_LONG:
 /** Envoie une alerte (Google Chat + email) une seule fois par « cle » pendant « ttl » secondes. */
 function alerteFlotte_(cle, type, titre, texte, opts) {
   opts = opts || {};
-  const cache = CacheService.getScriptCache();
+  const cache = cacheF_();
   const k = "alf_" + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, cle)).substring(0, 22);
   if (cache.get(k)) return false;
   cache.put(k, "1", Math.min(opts.ttl || 21600, 21600));
   try { alerteSheet_().appendRow([now(), type, opts.chauffeurId || "", opts.expId || "", titre, texte]); } catch (e) { console.error("alerte log : " + e.message); }
   const emoji = ALERTE_EMOJI[type] || "🔔";
-  const lien = CONFIG.FRONTEND_URL + (opts.page || "#/flotte/carte");
+  const lien = frontUrl_() + (opts.page || "#/flotte/carte");
   try { sendChatMessage({ text: emoji + " *" + titre + "*\n" + texte + "\n" + lien }); } catch (e) { console.error("alerte chat : " + e.message); }
   try {
     const to = opts.dest || destinatairesFlotte_();
@@ -7070,7 +7354,8 @@ function gpsRecents_(code, minutes) {
 }
 
 /** Déclencheur toutes les 5 minutes : surveille les chauffeurs en journée. */
-function surveillerChauffeurs() {
+function surveillerChauffeurs() { pourChaqueFiliale_(surveillerChauffeurs_, "surveillerChauffeurs"); }
+function surveillerChauffeurs_() {
   const d = new Date(), hDec = d.getUTCHours() + d.getUTCMinutes() / 60;
   if (hDec < 6 || hDec > 21) return { ok: true, ignore: true };
   const aujourd = dakarJour_();
@@ -7118,7 +7403,7 @@ function surveillerChauffeurs() {
       }
     });
   });
-  if (!CacheService.getScriptCache().get("entretien_" + aujourd)) { CacheService.getScriptCache().put("entretien_" + aujourd, "1", 21600); try { verifierEntretiens_(); } catch (e) { console.error("entretiens : " + e.message); } }
+  if (!cacheF_().get("entretien_" + aujourd)) { cacheF_().put("entretien_" + aujourd, "1", 21600); try { verifierEntretiens_(); } catch (e) { console.error("entretiens : " + e.message); } }
   return { ok: true, alertes: nb };
 }
 
@@ -7447,7 +7732,7 @@ function getLienSuivi(params) {
   const l = rows_(lienSheet_(), COL_LIEN).find(function(x) { return x.TOKEN === token; });
   const cm = getCmdsCache()[e.CMD_ID] || {};
   const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
-  const url = CONFIG.SUIVI_URL_BASE + token;
+  const url = lienSuivi_(token);
   return { ok: true, url: url, expireLe: iso_(l.EXPIRE_LE), telephone: client ? String(client.TELEPHONE || "") : "", client: cm.NOM_CLIENT || "",
     message: "Bonjour, votre livraison DMC est en route. Suivez le véhicule en direct : " + url };
 }
@@ -7472,7 +7757,7 @@ function getSuiviClient(params) {
   const cm = getCmdsCache()[e.CMD_ID] || {};
   const client = clientInterneParNom_(cm.NOM_CLIENT, rows_(getSheet("CLIENTS_LIVRAISON_INTERNE"), COL_CLIENTS_INTERNE));
   const ch = chauffeursCodes_().find(function(c) { return c.ID === m.CHAUFFEUR_ID; }) || {};
-  const cache = CacheService.getScriptCache();
+  const cache = cacheF_();
   if (!cache.get("vu_" + token)) { cache.put("vu_" + token, "1", 1800); try { sh.getRange(l._row, COL_LIEN.VUES, 1, 1).setValue((Number(l.VUES) || 0) + 1); sh.getRange(l._row, COL_LIEN.DERNIERE_VUE).setValue(now()); } catch (x) {} }
   const enRoute = m.STATUT === "recupere" || m.STATUT === "arrive";
   const pt = pointClient_(client);
@@ -7568,7 +7853,8 @@ function kpiChauffeursCalcul_(params) {
 
 // ── Rapport hebdomadaire, sauvegarde, déclencheurs ─────────────────────────────
 
-function rapportHebdo() {
+function rapportHebdo() { pourChaqueFiliale_(rapportHebdo_, "rapportHebdo"); }
+function rapportHebdo_() {
   const fin = dakarJour_(Date.now() - 86400000), debut = dakarJour_(Date.now() - 7 * 86400000);
   const kc = kpiChauffeursCalcul_({ dateDebut: debut, dateFin: fin }).chauffeurs.filter(function(c) { return c.score !== null; });
   let veh = []; try { veh = vehiculesRapport_({ dateDebut: debut, dateFin: fin }).vehicules; } catch (e) {}
@@ -7583,7 +7869,7 @@ function rapportHebdo() {
     (kc.length ? '<h3>Notation des chauffeurs</h3><table style="border-collapse:collapse;width:100%"><tr style="background:#f1f5f9"><th align="left" style="padding:5px">Chauffeur</th><th>Score</th><th>Livrées</th><th>Ponctualité</th><th>Détour</th></tr>' +
       kc.map(function(c) { return '<tr><td style="padding:5px;border-bottom:1px solid #e2e8f0">' + esc_(c.nom) + '</td><td align="center"><b>' + c.score + '/100</b></td><td align="center">' + c.livrees + '/' + (c.livrees + c.echecs) + '</td><td align="center">' + (c.ponctualite === null ? "—" : c.ponctualite + " %") + '</td><td align="center">' + (c.detourMoyenPct === null ? "—" : c.detourMoyenPct + " %") + '</td></tr>'; }).join("") + '</table>' : "") +
     (veh.filter(function(v) { return v.entretien.statut === "bientot" || v.entretien.statut === "depasse"; }).length ? '<h3>Entretiens à prévoir</h3><ul>' + veh.filter(function(v) { return v.entretien.statut === "bientot" || v.entretien.statut === "depasse"; }).map(function(v) { return li(esc_(v.plaque) + " : " + (v.entretien.restantKm < 0 ? "dépassé de " + Math.abs(v.entretien.restantKm) : "dans " + v.entretien.restantKm) + " km"); }).join("") + '</ul>' : "") +
-    '<p style="margin-top:18px"><a href="' + CONFIG.FRONTEND_URL + '">Ouvrir DMC Livraisons</a></p></div>';
+    '<p style="margin-top:18px"><a href="' + frontUrl_() + '">Ouvrir DMC Livraisons</a></p></div>';
   const to = destinatairesFlotte_().concat(rows_(getSheet("UTILISATEURS"), COL_USR).filter(function(u) { return u.ACTIF && u.EMAIL && u.ROLE === "coordinateur"; }).map(function(u) { return String(u.EMAIL).toLowerCase(); }));
   const dest = to.filter(function(x, i) { return to.indexOf(x) === i; });
   if (dest.length) GmailApp.sendEmail(dest.join(","), "[DMC Livraisons] Rapport de la semaine du " + debut, "Rapport hebdomadaire (voir la version HTML).", { htmlBody: html, name: "DMC Livraisons" });
@@ -7591,11 +7877,12 @@ function rapportHebdo() {
   return { ok: true, destinataires: dest.length };
 }
 
-function sauvegardeQuotidienne() {
+function sauvegardeQuotidienne() { pourChaqueFiliale_(sauvegardeQuotidienne_, "sauvegardeQuotidienne"); }
+function sauvegardeQuotidienne_() {
   const racine = getPhotosRootFolder_(), dossier = sousDossier_(racine, "SAUVEGARDES");
   const nom = "DMC Livraisons — sauvegarde " + dakarJour_();
   const fichiers = dossier.getFilesByName(nom);
-  if (!fichiers.hasNext()) DriveApp.getFileById(CONFIG.SPREADSHEET_ID).makeCopy(nom, dossier);
+  if (!fichiers.hasNext()) DriveApp.getFileById(ssId_()).makeCopy(nom, dossier);
   const tous = []; const it = dossier.getFiles();
   while (it.hasNext()) { const f = it.next(); if (f.getName().indexOf("DMC Livraisons — sauvegarde ") === 0) tous.push(f); }
   tous.sort(function(a, b) { return b.getName().localeCompare(a.getName()); });
@@ -7659,7 +7946,7 @@ function getEtatModuleChauffeur(params) {
 const IRIS_URL_DEFAUT = "https://mapon.com/api/v1";
 
 function irisConfig_() {
-  const p = PropertiesService.getScriptProperties();
+  const p = propsF_();
   const cle = String(p.getProperty("IRIS_API_KEY") || "").trim();
   const url = String(p.getProperty("IRIS_API_URL") || IRIS_URL_DEFAUT).trim().replace(/\/+$/, "");
   return { cle: cle, url: url, actif: !!cle };
@@ -7720,7 +8007,7 @@ function irisPremiersDeparts_(unites, routes, plaques, formatHeure, borneDebutMs
 }
 
 function irisFeuille_() {
-  const ss = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const ss = SpreadsheetApp.openById(ssId_());
   let sh = ss.getSheetByName("HEURE_DEPART_FLOTTE");
   if (!sh) { ss.insertSheet("HEURE_DEPART_FLOTTE"); ensureSheetsExist(); sh = ss.getSheetByName("HEURE_DEPART_FLOTTE"); }
   return sh;
@@ -8026,7 +8313,7 @@ function journeeHeures_(j, retour, date) {
 // ── Rapport quotidien ──────────────────────────────────────────────────────────
 
 function destinatairesRapport_() {
-  const p = String(PropertiesService.getScriptProperties().getProperty("RAPPORT_DEST") || "").split(/[,;\s]+/).filter(function(x) { return x.indexOf("@") > 0; }).map(function(x) { return x.toLowerCase(); });
+  const p = String(propsF_().getProperty("RAPPORT_DEST") || "").split(/[,;\s]+/).filter(function(x) { return x.indexOf("@") > 0; }).map(function(x) { return x.toLowerCase(); });
   if (p.length) return p.filter(function(x, i) { return p.indexOf(x) === i; });
   const co = rows_(getSheet("UTILISATEURS"), COL_USR).filter(function(u) { return u.ACTIF && u.EMAIL && u.ROLE === "coordinateur"; }).map(function(u) { return String(u.EMAIL).toLowerCase(); });
   const l = destinatairesFlotte_().concat(co);
@@ -8034,7 +8321,7 @@ function destinatairesRapport_() {
 }
 function getParamsRapport(params) {
   flotteAutorise_(params.acteurEmail);
-  const brut = String(PropertiesService.getScriptProperties().getProperty("RAPPORT_DEST") || "").trim();
+  const brut = String(propsF_().getProperty("RAPPORT_DEST") || "").trim();
   return { ok: true, destinataires: destinatairesRapport_(), personnalise: !!brut, heure: CONFIG.RAPPORT_HEURE, journeeNormaleH: CONFIG.JOURNEE_NORMALE_H, ciblePct: CONFIG.REMPLISSAGE_CIBLE_PCT };
 }
 function setParamsRapport(params) {
@@ -8043,7 +8330,7 @@ function setParamsRapport(params) {
   const l = String(params.destinataires || "").split(/[,;\s]+/).filter(function(x) { return x; });
   const mauvais = l.filter(function(x) { return !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x); });
   if (mauvais.length) throw new Error("Adresse email invalide : " + mauvais[0]);
-  if (l.length) PropertiesService.getScriptProperties().setProperty("RAPPORT_DEST", l.join(",")); else PropertiesService.getScriptProperties().deleteProperty("RAPPORT_DEST");
+  if (l.length) propsF_().setProperty("RAPPORT_DEST", l.join(",")); else propsF_().deleteProperty("RAPPORT_DEST");
   return { ok: true, destinataires: destinatairesRapport_() };
 }
 
@@ -8137,7 +8424,7 @@ function rapportQuotidienHtml_(d) {
       d.sousTraitants.map(function(x) { return '<tr><td ' + td + '>' + esc_(x.transporteur) + '</td><td ' + td + '>' + esc_(x.plaque) + '</td><td ' + td + '>' + x.tonnageT + ' t</td><td ' + td + '>' + (x.capaciteT || "—") + ' t</td><td ' + td + '>' + pct(x.tauxPct) + '</td></tr>'; }).join("") + '</table>';
   }
   if (d.restantes.length) h += '<h3>Livraisons prévues non effectuées (' + d.restantes.length + ')</h3><ul>' + d.restantes.map(function(x) { return '<li>' + esc_(x.client) + ' — ' + esc_(x.chauffeur) + '</li>'; }).join("") + '</ul>';
-  return h + '<p style="margin-top:18px"><a href="' + CONFIG.FRONTEND_URL + '#/flotte/rapport">Ouvrir le rapport dans DMC Livraisons</a></p></div>';
+  return h + '<p style="margin-top:18px"><a href="' + frontUrl_() + '#/flotte/rapport">Ouvrir le rapport dans DMC Livraisons</a></p></div>';
 }
 
 function rapportQuotidienEnvoyer_(d, dest) {
@@ -8146,13 +8433,14 @@ function rapportQuotidienEnvoyer_(d, dest) {
   GmailApp.sendEmail(dest.join(","), "[DMC Livraisons] Rapport quotidien du " + dj + " — " + r.livrees + " livrée(s), " + d.incidents.length + " incident(s)", "Rapport quotidien (voir la version HTML).", { htmlBody: rapportQuotidienHtml_(d), name: "DMC Livraisons" });
   try {
     sendChatMessage({ text: "📋 *Rapport quotidien " + dj + "* : " + r.livrees + "/" + r.prevues + " livrées, " + r.echecs + " échec(s), " + r.km + " km, " + r.heuresSup + " h sup., " + r.tonnageT + " t chargées" +
-      (r.tauxRemplissagePct !== null ? " (remplissage " + r.tauxRemplissagePct + " %)" : "") + ", " + d.incidents.length + " incident(s)" + (r.accidents ? " dont " + r.accidents + " ACCIDENT(S) 🚨" : "") + ". Détail envoyé par email.\n" + CONFIG.FRONTEND_URL + "#/flotte/rapport" });
+      (r.tauxRemplissagePct !== null ? " (remplissage " + r.tauxRemplissagePct + " %)" : "") + ", " + d.incidents.length + " incident(s)" + (r.accidents ? " dont " + r.accidents + " ACCIDENT(S) 🚨" : "") + ". Détail envoyé par email.\n" + frontUrl_() + "#/flotte/rapport" });
   } catch (e) { console.error("rapport chat : " + e.message); }
   return { ok: true, destinataires: dest.length };
 }
 
 /** Déclencheur quotidien (19 h) : n'envoie rien les jours sans aucune activité (dimanche, jours fériés). */
-function rapportQuotidien() {
+function rapportQuotidien() { pourChaqueFiliale_(rapportQuotidien_, "rapportQuotidien"); }
+function rapportQuotidien_() {
   const d = rapportQuotidienDonnees_(dakarJour_());
   if (!d.activite) return { ok: true, ignore: true };
   return rapportQuotidienEnvoyer_(d, destinatairesRapport_());
@@ -8254,7 +8542,8 @@ function supprimerDocumentFlotte(params) {
 }
 
 /** Déclencheur quotidien : alerte (Chat + email) quand un document approche de son échéance ou est expiré (rappel chaque lundi). */
-function verifierEcheances() {
+function verifierEcheances() { pourChaqueFiliale_(verifierEcheances_, "verifierEcheances"); }
+function verifierEcheances_() {
   const auj = dakarJour_(), lundi = new Date(Date.now()).getUTCDay() === 1;
   try {
     rows_(atelierSheet_(), COL_ATL).map(atelierVue_).filter(function(x) { return x.statut === "en_cours" && x.enRetard; }).forEach(function(x) {
@@ -8449,7 +8738,7 @@ function recSheet_()   { return chauffeurFeuille_("RECLAMATIONS", REC_HEADERS, [
 
 // ── Paramètres de l'envoi des messages ─────────────────────────────────────────
 
-function notifProps_() { return PropertiesService.getScriptProperties(); }
+function notifProps_() { return propsF_(); }
 function notifConfig_() {
   const p = notifProps_();
   let modeles = {}; try { modeles = JSON.parse(p.getProperty("NOTIF_MODELES") || "{}"); } catch (e) {}
@@ -8542,7 +8831,7 @@ function notifClient_(type, expId, opts) {
   }
   let lien = "", chauffeur = opts.chauffeurNom || "";
   if (type === "rdv") lien = rdvLienCreer_(expId);
-  else if (type === "en_route" || type === "livre") { const l = rows_(lienSheet_(), COL_LIEN).filter(function(x) { return x.EXP_ID === expId; }).pop(); lien = l ? CONFIG.SUIVI_URL_BASE + l.TOKEN : ""; }
+  else if (type === "en_route" || type === "livre") { const l = rows_(lienSheet_(), COL_LIEN).filter(function(x) { return x.EXP_ID === expId; }).pop(); lien = l ? lienSuivi_(l.TOKEN) : ""; }
   if (!chauffeur) { const ch = chauffeursCodes_().find(function(c) { return c.ID === e.CHAUFFEUR_FLOTTE_ID; }); chauffeur = ch ? String(ch.NOM).trim().split(/\s+/)[0] : "votre chauffeur"; }
   const rdv = rows_(rdvSheet_(), COL_RDV).filter(function(r) { return r.EXP_ID === expId && r.STATUT === "confirme"; }).pop();
   const message = notifRemplir_(notifModele_(type, cfg), { client: cm.NOM_CLIENT || "", commande: e.NUM_CMD_NAV_LOCAL || cm.NUM_CMD_NAV || "", chauffeur: chauffeur, lien: lien,
@@ -8598,7 +8887,7 @@ function rdvLienCreer_(expId) {
   const l = rows_(lienSheet_(), COL_LIEN).find(function(x) { return x.TOKEN === token; });
   const fin = Date.now() + CONFIG.RDV_VALIDITE_H * 3600000;
   if (l && new Date(l.EXPIRE_LE).getTime() < fin) lienSheet_().getRange(l._row, COL_LIEN.EXPIRE_LE).setValue(new Date(fin).toISOString());
-  return CONFIG.RDV_URL_BASE + token;
+  return lienRdv_(token);
 }
 function rdvJours_() {
   const out = []; let i = 1;
@@ -9097,7 +9386,7 @@ const ORD_HEADERS = ["Date","ExpId","ChauffeurId","Rang","Ts"];
 function ordreSheet_() { return chauffeurFeuille_("TOURNEE_ORDRE", ORD_HEADERS, [1]); }
 function distKm_(a, b) { return gpsDistM_(a.lat, a.lon, b.lat, b.lon) / 1000 * CONFIG.COEF_ROUTE; }
 function depotEstime_() {
-  const p = PropertiesService.getScriptProperties(), la = parseFloat(p.getProperty("DEPOT_LAT")), lo = parseFloat(p.getProperty("DEPOT_LON"));
+  const p = propsF_(), la = parseFloat(p.getProperty("DEPOT_LAT")), lo = parseFloat(p.getProperty("DEPOT_LON"));
   if (isFinite(la) && isFinite(lo)) return { lat: la, lon: lo, source: "reglage" };
   const pts = rows_(misSheet_(), COL_MIS).filter(function(m) { return m.REC_LAT !== "" && m.REC_LON !== ""; }).slice(-200).map(function(m) { return { lat: Number(m.REC_LAT), lon: Number(m.REC_LON) }; }).filter(function(x) { return isFinite(x.lat) && isFinite(x.lon); });
   if (pts.length >= 5) {
@@ -9391,7 +9680,7 @@ function niveauFlotteDe_(u) {
 /** Vues autorisées au niveau simple : réglage de l'administrateur, nettoyé, avec les vues fixes. */
 function vuesFlotteSimple_() {
   let l = null;
-  try { l = JSON.parse(PropertiesService.getScriptProperties().getProperty("FLOTTE_VUES_SIMPLE") || "null"); } catch (e) { l = null; }
+  try { l = JSON.parse(propsF_().getProperty("FLOTTE_VUES_SIMPLE") || "null"); } catch (e) { l = null; }
   if (!Array.isArray(l)) l = FLOTTE_VUES_SIMPLE_DEFAUT.slice();
   return FLOTTE_VUES_SIMPLE_FIXES.concat(l).filter(function(v, i, a) { return FLOTTE_VUES[v] && a.indexOf(v) === i; });
 }
@@ -9419,23 +9708,24 @@ function setVuesFlotteSimple(params) {
   const inconnues = l.filter(function(v) { return !FLOTTE_VUES[v]; });
   if (inconnues.length) throw new Error("Vue inconnue : " + inconnues.join(", "));
   const propre = FLOTTE_VUES_SIMPLE_FIXES.concat(l).filter(function(v, i, a) { return a.indexOf(v) === i; });
-  PropertiesService.getScriptProperties().setProperty("FLOTTE_VUES_SIMPLE", JSON.stringify(propre));
+  propsF_().setProperty("FLOTTE_VUES_SIMPLE", JSON.stringify(propre));
   return { ok: true, vues: propre };
 }
 
-const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "gps", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient"];
+const ACTIONS_PUBLIQUES = ["googleLogin", "pinLogin", "getFilialesPubliques", "getSitesFiliale", "gps", "getSuiviClient", "avisClient", "getRdvClient", "choisirRdv", "reclamationClient"];
 const ACTIONS_ROLES = {
   getAllUtilisateurs: ["admin"], addUser: ["admin"], updateUser: ["admin"], deleteUser: ["admin"], hardDeleteUser: ["admin"],
   seedFlotteDemo: ["admin"], clearFlotteDemo: ["admin"], initSheets: ["admin"], testWebhook: ["admin"],
   getJournalModifs: ["admin"], getSauvegardes: ["admin"], creerSauvegarde: ["admin"], getSauvegardeApercu: ["admin"], restaurerSauvegarde: ["admin"], setParamsPush: ["admin"], testerPush: ["admin"],
   getParamsPush: ["admin", "chef_flotte"],
   getVuesFlotteSimple: ["admin"], setVuesFlotteSimple: ["admin"],
+  setMagasinsFiliale: ["admin"], getFilialesAdmin: ["admin"], creerFiliale: ["admin"], modifierFiliale: ["admin"], basculerFiliale: ["admin"],
   addMotifRetard: ["admin", "coordinateur"], updateMotifRetard: ["admin", "coordinateur"], deleteMotifRetard: ["admin", "coordinateur"],
 };
 const PARAMS_IDENTITE = ["controleurEmail", "commercialEmail", "parEmail", "respEmail"];
 
 function sessionSecret_() {
-  const p = PropertiesService.getScriptProperties();
+  const p = propsF_();
   let s = p.getProperty("SESSION_SECRET");
   if (!s) {
     const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -9447,7 +9737,7 @@ function sessionSigner_(b64) { return Utilities.base64EncodeWebSafe(Utilities.co
 
 function sessionCreer_(email, role, pin) {
   const x = Date.now() + (pin ? SESSION_HEURES_PIN : SESSION_HEURES) * 3600000;
-  const b64 = Utilities.base64EncodeWebSafe(JSON.stringify({ e: String(email).toLowerCase(), r: role, x: x }));
+  const b64 = Utilities.base64EncodeWebSafe(JSON.stringify({ e: String(email).toLowerCase(), r: role, x: x, f: FILIALE_ID_ }));
   return b64 + "." + sessionSigner_(b64);
 }
 function sessionLire_(token) {
@@ -9463,7 +9753,7 @@ function sessionLire_(token) {
   } catch (e) { return null; }
 }
 function sessionUtilisateur_(email) {
-  const cache = CacheService.getScriptCache(), k = "su_" + email;
+  const cache = cacheF_(), k = "su_" + email;
   let c = null; try { c = JSON.parse(cache.get(k) || "null"); } catch (e) {}
   if (c) return c;
   const u = rows_(getSheet("UTILISATEURS"), COL_USR).find(function(x) { return x.EMAIL && String(x.EMAIL).toLowerCase() === email; });
@@ -9473,7 +9763,11 @@ function sessionUtilisateur_(email) {
 }
 /** Ajoute le jeton à une réponse de connexion réussie. */
 function avecJeton_(res) {
-  if (res && !res.error && res.email && res.role) res.token = sessionCreer_(res.email, res.role, !!res.pinAuth);
+  if (res && !res.error && res.email && res.role) {
+    res.token = sessionCreer_(res.email, res.role, !!res.pinAuth);
+    res.filiale = FILIALE_ID_; res.filialeNom = filialeCourante_().nom;
+    if (res.role === "admin") res.adminGroupe = estAdminGroupe_(res.email);
+  }
   return res;
 }
 
@@ -9492,7 +9786,7 @@ function sessionRaison_(token) {
 }
 function sessionJournaliser_(raison, action, params, role) {
   try {
-    const cache = CacheService.getScriptCache(), cle = "sr_" + raison + "_" + String(params.acteurEmail || "").toLowerCase();
+    const cache = cacheF_(), cle = "sr_" + raison + "_" + String(params.acteurEmail || "").toLowerCase();
     if (cache.get(cle)) return;                       // une ligne par raison et par personne et par minute
     cache.put(cle, "1", 60);
     chauffeurFeuille_("SESSIONS_REFUS", ["Ts", "Raison", "Action", "ActeurEmailDeclare", "Role", "LongueurJeton"])
@@ -9508,7 +9802,7 @@ function sessionJournaliser_(raison, action, params, role) {
  */
 function authentifierRequete_(action, params) {
   if (ACTIONS_PUBLIQUES.indexOf(action) !== -1) return null;
-  const mode = String(PropertiesService.getScriptProperties().getProperty("SESSIONS") || "souple").toLowerCase();
+  const mode = String(propsF_().getProperty("SESSIONS") || "souple").toLowerCase();
   if (mode === "off") return null;
   const strict = mode === "strict";
   const refuser = function(raison, role) {
@@ -9518,6 +9812,7 @@ function authentifierRequete_(action, params) {
   };
   const p = sessionLire_(params.token);
   if (!p) return refuser(sessionRaison_(params.token));
+  setFiliale_(p.f || FILIALE_PRINCIPALE);   // la filiale du jeton l'emporte sur le paramètre de la requête
   const u = sessionUtilisateur_(p.e);
   if (!u.actif) return refuser("compte introuvable ou désactivé", u.role);
   const autorises = ACTIONS_ROLES[action] || (/^admin[A-Z]/.test(action) ? ["admin"] : null);
@@ -9542,7 +9837,7 @@ function authentifierRequete_(action, params) {
 function autoriserModuleChauffeur() {
   const resultats = [];
   const essai = function(nom, f) { try { f(); resultats.push("OK   " + nom); } catch (e) { resultats.push("ECHEC " + nom + " : " + e.message); } };
-  essai("Classeur", function() { SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getName(); });
+  essai("Classeur", function() { SpreadsheetApp.openById(ssId_()).getName(); });
   essai("Drive", function() { DriveApp.getRootFolder().getName(); });
   essai("Tâches automatiques", function() { ScriptApp.getProjectTriggers(); });
   essai("Google Maps", function() { Maps.newDirectionFinder().setOrigin(14.6928, -17.4467).setDestination(14.7167, -17.4677).setMode(Maps.DirectionFinder.Mode.DRIVING).getDirections(); });
@@ -9567,6 +9862,7 @@ const JOURNAL_ACTIONS = {
   addClientInterne: "Client ajouté", updateClientInterne: "Client modifié", deleteClientInterne: "Client supprimé",
   addMotifFlotte: "Motif flotte ajouté", updateMotifFlotte: "Motif flotte modifié", deleteMotifFlotte: "Motif flotte supprimé",
   updateVehiculeFlotte: "Véhicule modifié", updateSuiviLivraison: "Suivi de livraison modifié", replanifierLivraison: "Livraison replanifiée", programmerLivraison: "Livraison programmée (fin d'attente)", setVuesFlotteSimple: "Vues du profil simple (responsable chauffeurs) modifiées",
+  setMagasinsFiliale: "Magasins de la filiale modifiés", creerFiliale: "Filiale créée", modifierFiliale: "Filiale modifiée", basculerFiliale: "Changement de filiale",
   archiveExpeditions: "Expéditions archivées", unarchiveExpeditions: "Expéditions désarchivées", regulariserSorties: "Sorties régularisées",
   annulerEtapeExpedition: "Étape d'expédition annulée", transfererEntree: "Entrée transférée", corrigerEntree: "Entrée corrigée",
   creerNonConformite: "Non-conformité créée", decisionNonConformite: "Décision sur une non-conformité", validerJustif: "Justification validée", contredireJustif: "Justification contredite",
@@ -9672,7 +9968,7 @@ function getSauvegardes(params) {
 function copieSauvegarde_(prefixe, suffixe) {
   const h = Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM-dd HH'h'mm");
   const nom = prefixe + h + (suffixe || "");
-  const f = DriveApp.getFileById(CONFIG.SPREADSHEET_ID).makeCopy(nom, sauvegardesDossier_());
+  const f = DriveApp.getFileById(ssId_()).makeCopy(nom, sauvegardesDossier_());
   // on ne garde qu'un nombre raisonnable de copies manuelles / d'avant restauration
   [PREFIXE_SAUV_MANUELLE, PREFIXE_SAUV_AVANT].forEach(function(px) {
     const l = sauvegardesListe_().filter(function(s) { return s.nom.indexOf(px) === 0; });
@@ -9694,7 +9990,7 @@ function sauvegardeVerifier_(id) {
 function getSauvegardeApercu(params) {
   sauvegardeAdmin_(params);
   const s = sauvegardeVerifier_(params.id);
-  const bak = SpreadsheetApp.openById(s.id), live = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID);
+  const bak = SpreadsheetApp.openById(s.id), live = SpreadsheetApp.openById(ssId_());
   const feuilles = bak.getSheets().map(function(sh) { return sh.getName(); }).filter(feuilleRestaurable_).map(function(nom) {
     const b = bak.getSheetByName(nom), l = live.getSheetByName(nom);
     return { nom: nom, lignesSauvegarde: Math.max(b.getLastRow() - 1, 0), lignesActuelles: l ? Math.max(l.getLastRow() - 1, 0) : null };
@@ -9712,7 +10008,7 @@ function restaurerSauvegarde(params) {
   try {
     const bak = SpreadsheetApp.openById(s.id).getSheetByName(nom);
     if (!bak) throw new Error("La feuille « " + nom + " » n'existe pas dans cette sauvegarde");
-    const live = SpreadsheetApp.openById(CONFIG.SPREADSHEET_ID).getSheetByName(nom);
+    const live = SpreadsheetApp.openById(ssId_()).getSheetByName(nom);
     if (!live) throw new Error("La feuille « " + nom + " » n'existe plus dans le classeur actuel : recréez-la d'abord (Initialiser) puis restaurez");
     const lb = bak.getLastRow(), cb = Math.max(bak.getLastColumn(), 1);
     const enteteB = lb ? bak.getRange(1, 1, 1, cb).getValues()[0] : [];
@@ -9746,7 +10042,7 @@ const PUSH_LIBELLES = { GPS_COUPE: "GPS coupé", ARRET_PROLONGE: "Arrêt prolong
 const PUSH_TYPES_DEFAUT = ["ACCIDENT", "GPS_COUPE", "VEHICULE", "DOCUMENT", "RECLAMATION", "ATELIER", "RESERVE", "SURCHARGE", "CARBURANT"];
 
 function pushConfig_() {
-  const p = PropertiesService.getScriptProperties();
+  const p = propsF_();
   let types = PUSH_TYPES_DEFAUT; try { const t = JSON.parse(p.getProperty("PUSH_TYPES") || "null"); if (Array.isArray(t)) types = t; } catch (e) {}
   return { actif: p.getProperty("PUSH_ACTIF") === "1", serveur: p.getProperty("PUSH_SERVEUR") || "https://ntfy.sh", topic: p.getProperty("PUSH_TOPIC") || "", contenu: p.getProperty("PUSH_CONTENU") === "complet" ? "complet" : "minimal", types: types };
 }
@@ -9760,7 +10056,7 @@ function getParamsPush(params) {
 function setParamsPush(params) {
   const u = ncUser_(params.acteurEmail);
   if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur");
-  const p = PropertiesService.getScriptProperties();
+  const p = propsF_();
   if (params.generer === true || params.generer === "true") {
     p.setProperty("PUSH_TOPIC", "dmc-" + Utilities.getUuid().replace(/-/g, "").substring(0, 22));
   } else if (params.topic !== undefined) {
@@ -9793,7 +10089,7 @@ function testerPush(params) {
   if (u.ROLE !== "admin") throw new Error("Réservé à l'administrateur");
   const c = pushConfig_();
   if (!c.topic) throw new Error("Créez d'abord un sujet");
-  pushEnvoyer_(c, "DMC Livraisons — test", "Si vous lisez ceci sur votre téléphone, les alertes fonctionnent.", CONFIG.FRONTEND_URL, 3);
+  pushEnvoyer_(c, "DMC Livraisons — test", "Si vous lisez ceci sur votre téléphone, les alertes fonctionnent.", frontUrl_(), 3);
   return { ok: true };
 }
 /** Appelée par alerteFlotte_ : n'échoue jamais, plafonnée à 12 envois par minute. */
@@ -9801,7 +10097,7 @@ function pushAlerte_(type, titre, texte, lien) {
   try {
     const c = pushConfig_();
     if (!c.actif || !c.topic || c.types.indexOf(type) === -1) return;
-    const cache = CacheService.getScriptCache(), n = Number(cache.get("push_n") || 0);
+    const cache = cacheF_(), n = Number(cache.get("push_n") || 0);
     if (n >= 12) return;
     cache.put("push_n", String(n + 1), 60);
     const lib = PUSH_LIBELLES[type] || "Alerte";

@@ -34,6 +34,7 @@ import {
   Wallet,
   Sparkles,
   Undo2,
+  Building2,
 } from "lucide-react";
 import type { ComponentType } from "react";
 import type { Role } from "@/types/domain";
@@ -134,6 +135,7 @@ export const NAV: NavItem[] = [
   { to: "/utilisateurs",      label: "Utilisateurs",         short: "Équipe",     icon: Users,          group: "admin",     roles: ["admin"] },
   { to: "/donnees",           label: "Données",              short: "Données",    icon: Database,       group: "admin",     roles: ["admin"] },
   { to: "/configuration",     label: "Configuration",        short: "Réglages",   icon: Settings,       group: "admin",     roles: ["admin"] },
+  { to: "/filiales",          label: "Filiales et magasins", short: "Filiales",   icon: Building2,      group: "admin",     roles: ["admin"] },
 ];
 
 export const GROUP_LABELS: Record<NavItem["group"], string> = {

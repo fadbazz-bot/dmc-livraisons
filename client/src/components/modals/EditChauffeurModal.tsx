@@ -12,7 +12,7 @@ interface Props {
   onClose: () => void;
 }
 
-const SITES = ["", "Dakar", "Diamniadio"];
+import { SITES as SITES_FILIALE } from "@/lib/portee";
 
 export function EditChauffeurModal({ existing, open, onClose }: Props) {
   const toast = useToast();
@@ -118,7 +118,7 @@ export function EditChauffeurModal({ existing, open, onClose }: Props) {
           <div>
             <label htmlFor="site" className="label">Site</label>
             <select id="site" value={site} onChange={(e) => setSite(e.target.value)} className="input">
-              {SITES.map((s) => (
+              {["", ...SITES_FILIALE].map((s) => (
                 <option key={s} value={s}>{s || "— Aucun —"}</option>
               ))}
             </select>

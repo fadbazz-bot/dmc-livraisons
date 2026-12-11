@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { SITES } from "@/lib/portee";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Users,
@@ -31,7 +32,6 @@ const ROLES: { value: Role; label: string; description: string }[] = [
   { value: "chef_flotte",  label: "Responsable chauffeurs", description: "Gère les chauffeurs et la flotte interne (vue Flotte interne uniquement). Visibilité complète ou simple (planning et attribution)." },
 ];
 
-const SITES = ["Dakar", "Diamniadio"] as const;
 const ZONES = ["Showroom", "Parc Acier", "Dépôt Quincaillerie", "SAV"] as const;
 
 export default function UtilisateursPage() {

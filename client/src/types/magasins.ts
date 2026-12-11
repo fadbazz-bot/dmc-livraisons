@@ -1,5 +1,7 @@
 /**
- * Liste fixe des 6 magasins DMC.
+ * Magasins de la filiale en cours (DMC Sénégal par défaut). La liste est remplacée sur place au chargement de la
+ * configuration d'une autre filiale (voir lib/filiale.ts) : les écrans la relisent à chaque affichage.
+ * Liste de départ : les magasins DMC.
  * Chacun correspond à une combinaison Site × Zone et a un email dédié
  * qui reçoit la notification de nouvelle commande.
  */
@@ -7,12 +9,12 @@
 export interface Magasin {
   id: string;
   label: string;
-  site: "Dakar" | "Diamniadio";
-  zone: "Parc Acier" | "Showroom" | "Dépôt Quincaillerie" | "SAV";
+  site: string;
+  zone: MagasinZone;
   email: string;
 }
 
-export const MAGASINS: Magasin[] = [
+export const MAGASINS_DMC: Magasin[] = [
   // 6 magasins historiques
   { id: "parc_dakar",      label: "Parc Dakar",          site: "Dakar",      zone: "Parc Acier",          email: "livraison.parc.dkr@dmcsen.com" },
   { id: "parc_diam",       label: "Parc Diamniadio",     site: "Diamniadio", zone: "Parc Acier",          email: "livraison.parc.diamniadio@dmcsen.com" },
@@ -25,8 +27,10 @@ export const MAGASINS: Magasin[] = [
   { id: "atelier_sav_col",  label: "Atelier SAV Colobane",   site: "Dakar",      zone: "SAV", email: "technicien@dmcsen.com" },
 ];
 
-export type MagasinSite = "Dakar" | "Diamniadio";
+export type MagasinSite = string;
 export type MagasinZone = "Parc Acier" | "Showroom" | "Dépôt Quincaillerie" | "SAV";
+
+export const MAGASINS: Magasin[] = MAGASINS_DMC.map((m) => ({ ...m }));
 
 export function magasinsForSite(site: MagasinSite): Magasin[] {
   return MAGASINS.filter((m) => m.site === site);

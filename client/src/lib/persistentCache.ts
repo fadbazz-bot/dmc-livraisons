@@ -11,9 +11,14 @@
  */
 
 import { PREFIXE_CACHE_DEMO, PREFIXE_CACHE_REEL, demoActif } from "@/demo/mode";
+import { FILIALE_PRINCIPALE, filialeId } from "@/lib/filiale";
 
 /** La démo a son propre cache : elle ne lit ni n'écrase jamais celui de la vraie application. */
-const prefixe = () => (demoActif() ? PREFIXE_CACHE_DEMO : PREFIXE_CACHE_REEL);
+/** Chaque filiale a son propre cache : on ne montre jamais les données d'une filiale dans une autre. */
+const prefixe = () => {
+  const f = filialeId();
+  return (demoActif() ? PREFIXE_CACHE_DEMO : PREFIXE_CACHE_REEL) + (f === FILIALE_PRINCIPALE ? "" : f + ":");
+};
 
 interface Envelope<T> {
   v: T;

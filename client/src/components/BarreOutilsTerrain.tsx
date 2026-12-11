@@ -1,4 +1,5 @@
 import { Search, ArrowUpDown, X } from "lucide-react";
+import { SITES } from "@/lib/portee";
 import { cn } from "@/lib/cn";
 import { TRI_LABELS, type FiltresTerrain, type Tri } from "@/lib/listeTerrain";
 
@@ -117,9 +118,8 @@ export function pastillesStandard(opts: {
       value: f.site,
       onChange: (v) => onChange({ ...f, site: v as FiltresTerrain["site"] }),
       options: [
-        { value: "", label: "Les 2 sites" },
-        { value: "Dakar", label: "Dakar", n: comptes.site["Dakar"] ?? 0 },
-        { value: "Diamniadio", label: "Diamniadio", n: comptes.site["Diamniadio"] ?? 0 },
+        { value: "", label: SITES.length === 2 ? "Les 2 sites" : "Tous les sites" },
+        ...SITES.map((s) => ({ value: s, label: s, n: comptes.site[s] ?? 0 })),
       ],
     });
   }

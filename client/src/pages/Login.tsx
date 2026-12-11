@@ -4,10 +4,12 @@ import { Logo } from "@/components/Logo";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/cn";
 import { DemoPicker } from "@/components/DemoPicker";
+import { api } from "@/api/appsScript";
+import { choisirFilialeConnexion, filialeChoisieConnexion } from "@/lib/filiale";
 
 type Tab = "google" | "pin";
 
-const SITES = ["Dakar", "Diamniadio"] as const;
+const SITES_DMC = ["Dakar", "Diamniadio"];
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 const ETAPES = [
@@ -20,7 +22,39 @@ const ETAPES = [
 export default function LoginPage() {
   const { loginWithGoogle, loginWithPin, loading, error, demo } = useAuth();
   const [tab, setTab] = useState<Tab>("google");
-  const [pinSite, setPinSite] = useState<string>("Dakar");
+  const [pinSite, setPinSite] = useState<string>("");
+  // Filiales : l'écran propose le choix dès qu'il y en a plusieurs (le choix est mémorisé sur l'appareil)
+  const [filiales, setFiliales] = useState<{ id: string; nom: string }[]>([]);
+  const [filiale, setFiliale] = useState<string>(() => filialeChoisieConnexion());
+  const [sites, setSites] = useState<string[]>(SITES_DMC);
+
+  useEffect(() => {
+    let annule = false;
+    api.filiales.publiques().then((l) => {
+      if (annule) return;
+      setFiliales(l);
+      // Un choix mémorisé qui n'existe plus (filiale supprimée ou désactivée) : retour à la filiale principale
+      if (l.length && !l.some((x) => x.id === filiale)) { choisirFilialeConnexion(l[0].id); setFiliale(l[0].id); }
+    }).catch(() => { /* hors ligne : on garde le choix mémorisé */ });
+    return () => { annule = true; };
+  }, []);
+
+  useEffect(() => {
+    let annule = false;
+    api.filiales.sitesPublics(filiale).then((r) => {
+      if (annule) return;
+      const l = r.sites.length ? r.sites : SITES_DMC;
+      setSites(l);
+      setPinSite((p) => (l.includes(p) ? p : l[0]));
+    }).catch(() => { setSites(SITES_DMC); setPinSite((p) => p || SITES_DMC[0]); });
+    return () => { annule = true; };
+  }, [filiale]);
+
+  function changerFiliale(id: string) {
+    choisirFilialeConnexion(id);
+    setFiliale(id);
+    setPinError(null);
+  }
   const [pin, setPin] = useState("");
   const [pinError, setPinError] = useState<string | null>(null);
   const googleBtnRef = useRef<HTMLDivElement>(null);
@@ -123,6 +157,15 @@ export default function LoginPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Connexion</h1>
           <p className="mt-1 text-sm text-slate-500">Choisis comment tu te connectes.</p>
 
+          {filiales.length > 1 && (
+            <div className="mt-5">
+              <label htmlFor="filiale" className="label">Filiale</label>
+              <select id="filiale" className="input" value={filiale} onChange={(e) => changerFiliale(e.target.value)}>
+                {filiales.map((f) => <option key={f.id} value={f.id}>{f.nom}</option>)}
+              </select>
+            </div>
+          )}
+
           <div className="mt-6 grid grid-cols-2 gap-1 rounded-ctl bg-slate-100 p-1" role="tablist">
             <button
               role="tab"
@@ -181,7 +224,7 @@ export default function LoginPage() {
               <div>
                 <label className="label">Site</label>
                 <div className="grid grid-cols-2 gap-2">
-                  {SITES.map((s) => (
+                  {sites.map((s) => (
                     <button
                       key={s}
                       type="button"

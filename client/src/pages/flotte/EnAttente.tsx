@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { SITES } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -70,7 +71,7 @@ export default function EnAttentePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [livraisons, search, echeance, today]);
 
-  const parSite = { Dakar: lignes.filter((l) => siteDe(l.zone) === "Dakar"), Diamniadio: lignes.filter((l) => siteDe(l.zone) === "Diamniadio") };
+  const parSite: Record<string, typeof lignes> = Object.fromEntries(SITES.map((s) => [s, lignes.filter((l) => siteDe(l.zone) === s)]));
 
   const puces: { value: Echeance; label: string; n?: number; rouge?: boolean }[] = [
     { value: "", label: "Toutes", n: livraisons.length },
@@ -128,7 +129,7 @@ export default function EnAttentePage() {
         ) : error ? (
           <div className="card p-6 border-red-200 bg-red-50 text-sm text-red-700">{error instanceof Error ? error.message : "Erreur"}</div>
         ) : (
-          (["Dakar", "Diamniadio"] as const)
+          SITES
             .filter((s) => !f.site || s === f.site)
             .map((site) => (
               <TableauSite key={site} site={site} lignes={parSite[site]} chauffeurs={chauffeurs} plaques={plaques} today={today} montrerDatePrevue />

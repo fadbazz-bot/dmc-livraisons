@@ -8,6 +8,7 @@ import { UrgentBadge } from "@/components/UrgentBadge";
 import { CHAUFFEUR_EXTERNE_ID } from "@/api/appsScript";
 import { BoutonValider, ChampVehicule, SelectChauffeur, useAttribution } from "@/components/flotte/attribution";
 import { cn } from "@/lib/cn";
+import { siteDeZone } from "@/lib/portee";
 
 export const ETATS: { value: EtatLivraison; label: string }[] = [
   { value: "en_attente", label: "En attente" },
@@ -31,8 +32,8 @@ const STATUT_SITE: Record<string, string> = {
   sortie: "Sorti",
 };
 
-export function siteDe(zone: string): "Dakar" | "Diamniadio" {
-  return zone.toLowerCase().includes("diamniadio") ? "Diamniadio" : "Dakar";
+export function siteDe(zone: string): string {
+  return siteDeZone(zone);
 }
 
 export function joursEntre(dateIso: string, aujourdhui: string): number {

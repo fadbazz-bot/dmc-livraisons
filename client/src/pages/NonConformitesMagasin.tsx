@@ -15,6 +15,7 @@ import { PageHeader } from "@/components/PageHeader";
 import { LivraisonsBloquees } from "@/components/LivraisonsBloquees";
 import { PhotoCapture } from "@/components/PhotoCapture";
 import { MAGASINS } from "@/types/magasins";
+import { SITES } from "@/lib/portee";
 import { PeriodeSelect, SiteMagasinSelect } from "@/components/FiltresPortee";
 import { dansPeriode, periodeDepuisPreset, type Periode } from "@/lib/periode";
 import { memeMagasin, type Portee } from "@/lib/portee";
@@ -1020,7 +1021,7 @@ function NouveauConstat({ onClose }: { onClose: () => void }) {
   const { user } = useAuth();
   const toast = useToast();
   const qc = useQueryClient();
-  const sitesDispo = user?.site && user.role === "coordinateur" ? [user.site] : ["Dakar", "Diamniadio"];
+  const sitesDispo = user?.site && user.role === "coordinateur" ? [user.site] : [...SITES];
   const [site, setSite] = useState(sitesDispo[0]);
   const [zone, setZone] = useState("");
   const [numCmd, setNumCmd] = useState("");
