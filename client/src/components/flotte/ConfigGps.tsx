@@ -84,7 +84,7 @@ export function ConfigGpsTab() {
   if (error || !data) {
     return <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">{error instanceof Error ? error.message : "Indisponible"}</p>;
   }
-  const url = `${APPS_SCRIPT_URL}?action=gps&key=${data.cle}`;
+  const url = `${APPS_SCRIPT_URL}?action=gps&key=${data.cle}${data.parametreFiliale ? `&${data.parametreFiliale}` : ""}`;
   return (
     <div className="space-y-4">
       <InitialisationModule />
