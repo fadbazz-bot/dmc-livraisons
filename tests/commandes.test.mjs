@@ -204,3 +204,32 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.equal(run(`niveauFlotteSaisi_("")`), "complet");
   console.log("✓ niveaux de visibilité du responsable des chauffeurs : OK");
 }
+
+// 7. Connexion Google : comptes externes autorisés seulement s'ils sont dans la liste, adresse vérifiée, jeton émis pour ce site
+{
+  let reponse = { email: "second.admin@gmail.com", email_verified: "true", aud: "CLIENT-DMC" };
+  let prop = null;
+  const users = [{ ID: "U1", EMAIL: "second.admin@gmail.com", NOM: "Second", ROLE: "admin", SITE: "", ZONE: "", ACTIF: true }];
+  Object.assign(ctx, {
+    UrlFetchApp: { fetch: () => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(reponse) }) },
+    PropertiesService: { getScriptProperties: () => ({ getProperty: () => prop }) },
+    __u7: users,
+  });
+  run(`normaliserUtilisateurs_ = function() {}; sheetToObjects = function() { return __u7; };
+       getSheet = function() { return {}; };`);
+  const login = () => J(run(`googleLogin({ credential: "abc" })`));
+  assert.equal(login().email, "second.admin@gmail.com", "compte Gmail autorisé dans la liste : connexion acceptée");
+  users[0].ACTIF = false;
+  assert.match(login().error, /pas autorisé/, "compte absent ou désactivé : refusé");
+  users[0].ACTIF = true;
+  reponse = { ...reponse, email: "inconnu@gmail.com" };
+  assert.match(login().error, /pas autorisé/, "un Gmail qui n'est pas dans la liste n'entre pas");
+  reponse = { email: "second.admin@gmail.com", email_verified: "false", aud: "CLIENT-DMC" };
+  assert.match(login().error, /non vérifiée/, "adresse non vérifiée par Google : refusé");
+  reponse = { email: "second.admin@gmail.com", email_verified: "true", aud: "AUTRE-APP" };
+  prop = "CLIENT-DMC";
+  assert.match(login().error, /autre application/, "jeton émis pour une autre application : refusé");
+  reponse.aud = "CLIENT-DMC";
+  assert.equal(login().email, "second.admin@gmail.com");
+  console.log("✓ connexion Google (comptes externes autorisés par la liste) : OK");
+}

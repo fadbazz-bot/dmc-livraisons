@@ -442,8 +442,8 @@ function UserFormModal({
       toast.error("Nom obligatoire");
       return;
     }
-    if (!isEdit && !email.toLowerCase().endsWith("@dmcsen.com")) {
-      toast.error("L'email doit être en @dmcsen.com");
+    if (!isEdit && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.trim())) {
+      toast.error("Adresse e-mail invalide");
       return;
     }
     m.mutate();
@@ -454,7 +454,7 @@ function UserFormModal({
       open
       onClose={onClose}
       title={isEdit ? `Modifier ${existing.nom}` : "Nouvel utilisateur"}
-      description={isEdit ? "L'email ne peut pas être modifié." : "Email @dmcsen.com obligatoire."}
+      description={isEdit ? "L'email ne peut pas être modifié." : "Adresse Google de la personne (professionnelle @dmcsen.com ou personnelle, ex. Gmail)."}
       size="md"
       footer={
         <>
@@ -481,7 +481,7 @@ function UserFormModal({
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="prenom.nom@dmcsen.com"
+              placeholder="prenom.nom@dmcsen.com ou nom@gmail.com"
               autoComplete="off"
               className="input"
             />

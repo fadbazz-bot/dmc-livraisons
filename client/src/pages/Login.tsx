@@ -151,7 +151,7 @@ export default function LoginPage() {
           {tab === "google" && (
             <div className="mt-6 space-y-4">
               <p className="text-sm text-slate-600">
-                Utilise ton compte professionnel <span className="font-medium text-slate-900">@dmcsen.com</span>.
+                Utilise le compte Google que l'administrateur a autorisé (professionnel <span className="font-medium text-slate-900">@dmcsen.com</span> ou personnel).
               </p>
               {!CLIENT_ID || CLIENT_ID.includes("REMPLACER_PAR") ? (
                 <div className="flex items-start gap-2 rounded-ctl border border-amber-200 bg-amber-50 p-3">

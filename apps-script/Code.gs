@@ -825,11 +825,16 @@ function googleLogin(params) {
 
   var tokenInfo = JSON.parse(response.getContentText());
   var email = (tokenInfo.email || "").toLowerCase();
-  var hd = (tokenInfo.hd || "").toLowerCase();
 
-  // Vérifier le domaine Google Workspace
-  if (hd !== "dmcsen.com") {
-    return { error: "Seuls les comptes @dmcsen.com sont autorisés. Domaine détecté : " + (hd || "aucun") };
+  // Le compte Google peut être professionnel (@dmcsen.com) ou personnel (Gmail…) : seul compte la liste des
+  // utilisateurs autorisés ci-dessous. En revanche l'adresse doit avoir été vérifiée par Google, et le jeton doit
+  // avoir été émis pour CE site (propriété de script GOOGLE_CLIENT_ID, facultative mais recommandée).
+  if (String(tokenInfo.email_verified) !== "true" || !email) {
+    return { error: "Adresse e-mail non vérifiée par Google. Connectez-vous avec un autre compte." };
+  }
+  var clientAttendu = PropertiesService.getScriptProperties().getProperty("GOOGLE_CLIENT_ID");
+  if (clientAttendu && tokenInfo.aud !== clientAttendu) {
+    return { error: "Connexion refusée : jeton Google émis pour une autre application." };
   }
 
   // Vérifier que l'email est dans la liste des utilisateurs autorisés
@@ -921,7 +926,7 @@ function addUser(params) {
   const role = params.role === "controleur" ? "coordinateur" : params.role;
   if (!email || !nom || !role) throw new Error("Email, nom et rôle requis");
   const niveauFlotte = niveauFlotteSaisi_(params.niveauFlotte);
-  if (!email.toLowerCase().endsWith("@dmcsen.com")) throw new Error("Seuls les emails @dmcsen.com sont autorisés");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email).trim())) throw new Error("Adresse e-mail invalide");
   const sh = getSheet("UTILISATEURS");
   const existing = sheetToObjects(sh, COL_USR).find(u => u.EMAIL.toLowerCase() === email.toLowerCase());
   if (existing) throw new Error("Cet email existe déjà");
