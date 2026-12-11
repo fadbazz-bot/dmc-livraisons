@@ -288,6 +288,11 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.equal(run(`propsF_().getProperty("RAPPORT_DEST")`), null, "réglage propre à la filiale : pas partagé");
   assert.equal(store["RAPPORT_DEST@abj"], "a@abj.ci"); assert.equal(store.SESSIONS, "strict", "réglage de groupe : commun");
   assert.doesNotMatch(run("frontUrl_()"), /\?f=/, "la principale garde ses liens d'origine");
+  // Clé GPS : une par filiale (chacune son prestataire de suivi)
+  run(`propsF_().setProperty("GPS_KEY", "CLE-DMC")`);
+  run(`setFiliale_("abj")`); run(`propsF_().setProperty("GPS_KEY", "CLE-ABJ")`);
+  assert.equal(run("gpsCle_()"), "CLE-ABJ"); run(`setFiliale_("dmc")`); assert.equal(run("gpsCle_()"), "CLE-DMC");
+  assert.equal(store["GPS_KEY@abj"], "CLE-ABJ"); delete store["GPS_KEY@abj"]; delete store.GPS_KEY;
   delete store.SESSIONS;
 
   // Sites et magasins : la principale garde ses 8 magasins ; une filiale démarre vide puis se configure

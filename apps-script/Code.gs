@@ -512,7 +512,8 @@ let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
 // Réglages qui sont propres à chaque filiale (les autres, comme les secrets de session, sont communs au groupe)
 const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
   "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
-  "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID"];
+  "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID",
+  "GPS_KEY"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
 
 /** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
 const TYPES_MAGASIN = [
@@ -7249,7 +7250,7 @@ function confirmerPointClient(params) {
 function getConfigGps(params) {
   const u = ncUser_(params.acteurEmail);
   if (["admin", "chef_flotte"].indexOf(u.ROLE) === -1) throw new Error("Réservé au responsable des chauffeurs");
-  return { ok: true, cle: gpsCle_(), chauffeurs: chauffeursCodes_().filter(function(c) { return c.ID; })
+  return { ok: true, cle: gpsCle_(), filiale: FILIALE_ID_, parametreFiliale: estPrincipale_() ? "" : "filiale=" + FILIALE_ID_, chauffeurs: chauffeursCodes_().filter(function(c) { return c.ID; })
     .map(function(c) { return { id: c.ID, nom: c.NOM, plaque: c.PLAQUE, codeGps: c.CODE_GPS, email: c.EMAIL || "", actif: c.ACTIF !== false && String(c.ACTIF).toUpperCase() !== "FALSE" }; }) };
 }
 

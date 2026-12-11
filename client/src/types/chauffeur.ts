@@ -153,6 +153,9 @@ export interface PreuveLivraison {
 
 export interface ConfigGps {
   cle: string;
+  /** Filiale de la clé ; parametreFiliale (ex. « filiale=abj ») est à ajouter à l'adresse du suiveur hors filiale principale */
+  filiale?: string;
+  parametreFiliale?: string;
   chauffeurs: { id: string; nom: string; plaque: string; codeGps: string; email: string; actif: boolean }[];
 }
 
