@@ -1129,6 +1129,7 @@ function googleLogin(params) {
   return {
     id: user.ID, email: user.EMAIL, nom: user.NOM,
     role: user.ROLE, site: user.SITE, zone: user.ZONE,
+    superviseurFlotte: estSuperviseurFlotte_(user),
     niveauFlotte: acces.niveau, vuesFlotte: acces.vues
   };
 }
@@ -9709,7 +9710,14 @@ function accesFlotteDe_(u) {
 
 /** Niveau et vues du compte connecté (le site s'en sert pour construire le menu). */
 function getMonAccesFlotte(params) {
-  return accesFlotteDe_(ncUser_(params.acteurEmail));
+  const u = ncUser_(params.acteurEmail);
+  const a = accesFlotteDe_(u);
+  a.superviseurFlotte = estSuperviseurFlotte_(u);   // commercial avec l'accès « supervision flotte »
+  return a;
+}
+function estSuperviseurFlotte_(u) {
+  const v = String(u.SUPERVISEUR_FLOTTE).toUpperCase();
+  return u.SUPERVISEUR_FLOTTE === true || v === "TRUE" || v === "VRAI";
 }
 function getVuesFlotteSimple() {
   return { ok: true, vues: vuesFlotteSimple_(), defaut: FLOTTE_VUES_SIMPLE_DEFAUT, fixes: FLOTTE_VUES_SIMPLE_FIXES, catalogue: Object.keys(FLOTTE_VUES) };

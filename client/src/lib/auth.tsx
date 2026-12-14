@@ -176,14 +176,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Responsable des chauffeurs : le niveau de visibilité et les vues autorisées peuvent avoir été changés par l'admin
   // depuis la dernière connexion. On les relit à chaque ouverture (et on garde la dernière valeur connue en attendant).
   useEffect(() => {
-    if (!user || user.role !== "chef_flotte") return;
+    if (!user || (user.role !== "chef_flotte" && user.role !== "commercial")) return;
     let annule = false;
     api.referentiels.monAccesFlotte(user.email).then((a) => {
       if (annule) return;
       setUser((u) => {
         if (!u || u.email !== user.email) return u;
-        const memes = u.niveauFlotte === a.niveau && JSON.stringify(u.vuesFlotte ?? null) === JSON.stringify(a.vues);
-        return memes ? u : { ...u, niveauFlotte: a.niveau, vuesFlotte: a.vues };
+        const sup = !!a.superviseurFlotte;
+        const memes = u.niveauFlotte === a.niveau && JSON.stringify(u.vuesFlotte ?? null) === JSON.stringify(a.vues) && !!u.superviseurFlotte === sup;
+        return memes ? u : { ...u, niveauFlotte: a.niveau, vuesFlotte: a.vues, superviseurFlotte: sup };
       });
     }).catch(() => { /* hors ligne : on garde la dernière valeur connue ; le serveur refuse de toute façon ce qui n'est pas permis */ });
     return () => { annule = true; };

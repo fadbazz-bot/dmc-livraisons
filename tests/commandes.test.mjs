@@ -205,9 +205,13 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   const ok = J(run(`setVuesFlotteSimple({ vues: ["/flotte/carte"] })`));
   assert.deepEqual(ok.vues, ["/flotte/planning", "/flotte/carte"]);
   assert.ok(J(run(`actionsFlotteSimple_()`)).length > act.length, "plus de vues = plus d'actions permises");
-  assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "complet", vues: null });
+  assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "complet", vues: null, superviseurFlotte: false });
+  // Commercial « superviseur flotte » : le flag est renvoyé (le menu « Flotte interne » en dépend)
+  assert.strictEqual(run(`estSuperviseurFlotte_({ SUPERVISEUR_FLOTTE: "VRAI" })`), true);
+  assert.strictEqual(run(`estSuperviseurFlotte_({ SUPERVISEUR_FLOTTE: true })`), true);
+  assert.strictEqual(run(`estSuperviseurFlotte_({ SUPERVISEUR_FLOTTE: "" })`), false);
   run(`ncUser_ = function() { return { ROLE: "chef_flotte", NIVEAU_FLOTTE: "simple" }; };`);
-  assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "simple", vues: ["/flotte/planning", "/flotte/carte"] });
+  assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "simple", vues: ["/flotte/planning", "/flotte/carte"], superviseurFlotte: false });
   assert.ok(!J(run(`getVuesFlotteSimple()`)).catalogue.includes("/flotte/securite"), "Sécurité reste réservée à l'administrateur");
   assert.throws(() => run(`niveauFlotteSaisi_("expert")`), /inconnu/);
   assert.equal(run(`niveauFlotteSaisi_("")`), "complet");

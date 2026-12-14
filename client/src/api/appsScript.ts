@@ -451,7 +451,7 @@ export const referentiels = {
   definirVuesFlotteSimple: (vues: string[]) => apiPost<{ ok: true; vues: string[] }>("setVuesFlotteSimple", { vues }),
   /** Niveau et vues du compte connecté (le menu s'en sert). */
   monAccesFlotte: (acteurEmail: string) =>
-    apiGet<{ niveau: NiveauFlotte; vues: string[] | null }>("getMonAccesFlotte", { acteurEmail }),
+    apiGet<{ niveau: NiveauFlotte; vues: string[] | null; superviseurFlotte?: boolean }>("getMonAccesFlotte", { acteurEmail }),
 
   desactiverUser: (id: string) => apiPost<{ ok: true }>("deleteUser", { id }),
   supprimerUser: (id: string) => apiPost<{ ok: true }>("hardDeleteUser", { id }),

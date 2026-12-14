@@ -1064,7 +1064,7 @@ async function traiter(action: string, p: any): Promise<any> {
     case "getAllUtilisateurs": return s.utilisateurs;
     case "getMonAccesFlotte": {
       const niveau = u?.niveauFlotte === "simple" ? "simple" : "complet";
-      return { niveau, vues: niveau === "simple" ? vuesSimpleDemo() : null };
+      return { niveau, vues: niveau === "simple" ? vuesSimpleDemo() : null, superviseurFlotte: !!u?.superviseurFlotte };
     }
     case "getVuesFlotteSimple": return { ok: true, vues: vuesSimpleDemo(), defaut: VUES_FLOTTE_SIMPLE_DEFAUT, fixes: ["/flotte/planning"], catalogue: FLOTTE_SOUS_MENU.map((c) => c.to).filter((t) => t !== "/flotte/securite") };
     case "setVuesFlotteSimple": {
