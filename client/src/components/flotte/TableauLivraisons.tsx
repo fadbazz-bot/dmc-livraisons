@@ -193,7 +193,7 @@ function Ligne({
           <div className="flex items-center gap-1 text-[11px] text-slate-700">
             <Phone className="h-3 w-3 shrink-0 text-slate-400" />
             {l.contactNom && <span className="truncate max-w-[110px]">{l.contactNom}</span>}
-            <a href={`tel:${l.contactTel.replace(/[^\d+]/g, "")}`} className="num font-medium text-brand-700 hover:underline">{l.contactTel}</a>
+            <a href={`tel:${String(l.contactTel).replace(/[^\d+]/g, "")}`} className="num font-medium text-brand-700 hover:underline">{l.contactTel}</a>
           </div>
         )}
         <div className="text-[11px] text-slate-500 truncate max-w-[220px]">{l.zone} · {l.commercialNom}</div>

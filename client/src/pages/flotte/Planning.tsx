@@ -472,7 +472,7 @@ function CarteKanban({
             <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-700" onPointerDown={(e) => e.stopPropagation()}>
               <Phone className="h-3 w-3 shrink-0 text-slate-400" />
               <span className="truncate">{l.contactNom ? `${l.contactNom} · ` : ""}</span>
-              <a href={`tel:${l.contactTel.replace(/[^\d+]/g, "")}`} className="num font-medium text-brand-700 hover:underline">{l.contactTel}</a>
+              <a href={`tel:${String(l.contactTel).replace(/[^\d+]/g, "")}`} className="num font-medium text-brand-700 hover:underline">{l.contactTel}</a>
             </div>
           )}
           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">

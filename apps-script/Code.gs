@@ -513,7 +513,7 @@ let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
 const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
   "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
   "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID",
-  "GPS_KEY"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
+  "GPS_KEY", "CONTACT_TEL_TEXTE"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
 
 /** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
 const TYPES_MAGASIN = [
@@ -1526,6 +1526,7 @@ function createCommande(params) {
     ensureEnteteExp_(COL_EXP.ATTENTE_MOTIF, "AttenteMotif");
     ensureEnteteExp_(COL_EXP.CONTACT_NOM, "ContactNom");
     ensureEnteteExp_(COL_EXP.CONTACT_TEL, "ContactTel");
+    contactTelEnTexte_();
   }
 
   const shCmd = getSheet("COMMANDES");
@@ -1616,6 +1617,17 @@ function contactLivraison_(nom, tel) {
   const t = String(tel || "").replace(/[^\d+ ().-]/g, "").replace(/\s+/g, " ").trim().substring(0, 30);
   if (t.replace(/\D/g, "").length < 8) throw new Error("Livraison interne : indiquez le numéro de téléphone du contact du client (8 chiffres au moins)");
   return { nom: n, tel: t };
+}
+
+/** Colonne du téléphone de contact en texte (sinon Sheets enregistre « 771234567 » comme un nombre et perd les « 0 » ou « + » du début). Une fois par filiale. */
+function contactTelEnTexte_() {
+  try {
+    const p = propsF_();
+    if (p.getProperty("CONTACT_TEL_TEXTE")) return;
+    const sh = getSheet("EXPEDITIONS");
+    sh.getRange(2, COL_EXP.CONTACT_TEL, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat("@");
+    p.setProperty("CONTACT_TEL_TEXTE", "1");
+  } catch (e) { console.error("contactTelEnTexte_ : " + e.message); }
 }
 
 function ensureEnteteExp_(colIdx, libelle) {
@@ -1980,7 +1992,7 @@ function serializeExp(e) {
     modeLivraison: e.MODE_LIVRAISON || "externe",
     urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
     attenteMotif: attenteMotifDe_(e), attenteLibelle: ATTENTE_MOTIFS[attenteMotifDe_(e)] || "",
-    contactNom: e.CONTACT_NOM || "", contactTel: e.CONTACT_TEL || "",
+    contactNom: e.CONTACT_NOM ? String(e.CONTACT_NOM) : "", contactTel: e.CONTACT_TEL ? String(e.CONTACT_TEL) : "",   // Sheets range un numéro tapé en nombre : toujours renvoyer du texte
     dateLivraisonPrevue: e.DATE_LIVRAISON_PREVUE || null,
     chauffeurFlotteId: e.CHAUFFEUR_FLOTTE_ID || null,
     confirmeNav: e.CONFIRME_NAV === true || e.CONFIRME_NAV === "TRUE" || e.CONFIRME_NAV === "VRAI",

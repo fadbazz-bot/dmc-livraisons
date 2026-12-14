@@ -49,6 +49,7 @@ import TrajetsFlottePage from "@/pages/flotte/Trajets";
 import { PlaceholderPage } from "@/pages/PlaceholderPage";
 import { routeAccueil, routeAutorisee } from "@/lib/nav";
 import { useEffect, useState } from "react";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import FilialesPage from "@/pages/Filiales";
 import { abonnerConfigFiliale } from "@/lib/filiale";
 
@@ -161,7 +162,9 @@ function AuthenticatedApp() {
   }
   return (
     <AppShell key={version}>
-      <AppRouter />
+      <ErrorBoundary key={version}>
+        <AppRouter />
+      </ErrorBoundary>
     </AppShell>
   );
 }

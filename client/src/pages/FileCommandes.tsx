@@ -540,7 +540,7 @@ function ExpeditionRow({
               <span className="inline-flex items-center gap-1.5">
                 <Phone className="h-3.5 w-3.5" />
                 {exp.contactNom ? `${exp.contactNom} · ` : ""}
-                <a href={`tel:${exp.contactTel.replace(/[^\d+]/g, "")}`} className="num text-brand-700 hover:underline">{exp.contactTel}</a>
+                <a href={`tel:${String(exp.contactTel).replace(/[^\d+]/g, "")}`} className="num text-brand-700 hover:underline">{exp.contactTel}</a>
               </span>
             )}
             <span>

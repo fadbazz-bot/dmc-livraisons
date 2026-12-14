@@ -98,7 +98,7 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   const mk = (nom) => { feuilles[nom] = feuilles[nom] || [["h"]]; return {
     getDataRange: () => ({ getValues: () => feuilles[nom].map((l) => l.slice()) }),
     getLastRow: () => feuilles[nom].length,
-    getLastColumn: () => Math.max(...feuilles[nom].map((x) => x.length)),
+    getMaxRows: () => 1000, getLastColumn: () => Math.max(...feuilles[nom].map((x) => x.length)),
     appendRow: (l) => { feuilles[nom].push(l.slice()); },
     getRange: (l, c) => ({ setValue(v) { while (feuilles[nom][l - 1].length < c) feuilles[nom][l - 1].push(""); feuilles[nom][l - 1][c - 1] = v; return this; }, setNumberFormat() { return this; }, getValue: () => (feuilles[nom][l - 1] || [])[c - 1] || "" }),
   }; };
@@ -133,6 +133,15 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.equal(a.expeditions[0].contactTel, "77 123 45 67");
   const ligneA = feuilles.EXPEDITIONS[feuilles.EXPEDITIONS.length - 1];
   assert.equal(ligneA[col("CONTACT_TEL")], "77 123 45 67");
+
+  // Sheets range un numéro tapé comme un nombre : l'API renvoie toujours du texte (sinon le site plantait)
+  ligneA[col("CONTACT_TEL")] = 771234567;
+  const lues = J(run(`getExpeditions({})`));
+  const liste = Array.isArray(lues) ? lues : (lues.expeditions || []);
+  const lue = liste.find((x) => x.contactNom === "M. Ngom");
+  assert.ok(lue, "expédition retrouvée");
+  assert.strictEqual(lue.contactTel, "771234567", "téléphone numérique renvoyé en texte");
+  ligneA[col("CONTACT_TEL")] = "77 123 45 67";
 
   // Le téléphone est obligatoire en interne (nom facultatif), 8 chiffres au moins
   assert.throws(() => creer("CV-MC901", { contactTel: "" }), /téléphone du contact/);
