@@ -774,6 +774,13 @@ export const admin = {
     apiPost<RapportTempsService>("adminRecalculerTempsService", { acteurEmail, appliquer }),
   compter: (acteurEmail: string) =>
     apiGet<{ ok: true; comptes: Record<string, number> }>("adminCompterDonnees", { acteurEmail }),
+  /** Anciennes livraisons internes qui traînent (date prévue avant hier, jamais soldées) : combien, lesquelles, nettoyage auto actif ou non */
+  nettoyageInternesEtat: (acteurEmail: string) =>
+    apiGet<{ ok: true; hier: string; total: number; exemples: { id: string; numCmd: string; client: string; zone: string; datePrevue: string }[]; auto: boolean }>("nettoyageInternesEtat", { acteurEmail }),
+  nettoyerInternes: (input: { acteurEmail: string; confirmation: string }) =>
+    apiPost<{ ok: true; supprimees: number; hier: string; lot?: string }>("nettoyerLivraisonsInternes", input),
+  nettoyageInternesAuto: (input: { acteurEmail: string; actif: boolean }) =>
+    apiPost<{ ok: true; auto: boolean }>("setPurgeInternesAuto", input),
   lister: (acteurEmail: string, table: string) =>
     apiGet<DonneesOnglet>("adminListerDonnees", { acteurEmail, table }),
   supprimer: (input: { acteurEmail: string; table: string; ids: string[]; confirmation: string }) =>
@@ -1000,7 +1007,7 @@ export const flotteLivraisons = {
     apiPost<{ ok: true; inchange?: boolean }>("replanifierLivraison", input),
 
   /**
-   * Programme une livraison « en attente » (transfert, procuration, feu vert du client levé).
+   * Programme une livraison « en attente » (transfert, procurage, feu vert du client levé).
    * Sans date : règle habituelle (J+1 / J+2) ; urgent : le jour même.
    */
   programmer: (input: { expId: string; date?: string; urgent?: boolean }) =>

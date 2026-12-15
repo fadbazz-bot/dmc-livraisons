@@ -58,7 +58,7 @@ export type NiveauFlotte = "simple" | "complet";
 export type MotifAttente = "transfert" | "procuration" | "feu_vert";
 export const MOTIFS_ATTENTE: { value: MotifAttente; label: string }[] = [
   { value: "transfert", label: "En attente de transfert" },
-  { value: "procuration", label: "En attente de procuration" },
+  { value: "procuration", label: "En attente de procurage" },
   { value: "feu_vert", label: "En attente du feu vert du client" },
 ];
 
@@ -87,12 +87,14 @@ export interface Expedition {
   zone: string;
   magasinLabel: string;
   statut: StatutExpedition;
-  /** Livraison interne non programmée (transfert, procuration, feu vert du client) */
+  /** Livraison interne non programmée (transfert, procurage, feu vert du client) */
   attenteMotif?: MotifAttente | "";
   attenteLibelle?: string;
   /** Contact du client sur place, donné par le commercial (livraison interne) */
   contactNom?: string;
   contactTel?: string;
+  /** Précision du commercial (ex. « à livrer en camion 12 m ») */
+  commentaireLivraison?: string;
   /**
    * Si cette expédition est un reliquat né d'un chargement partiel (voir
    * jalonSaisieCode côté backend), pointe vers l'expédition d'origine.
@@ -222,12 +224,14 @@ export interface LivraisonFlotte {
   modeLivraison: ModeLivraison;
   /** Livraison jour même en urgence (demandée par le commercial) */
   urgent?: boolean;
-  /** Livraison non programmée : en attente d'un transfert, d'une procuration ou du feu vert du client (pas de date prévue) */
+  /** Livraison non programmée : en attente d'un transfert, d'un procurage ou du feu vert du client (pas de date prévue) */
   attenteMotif?: MotifAttente | "";
   attenteLibelle?: string;
   /** Contact du client sur place, donné par le commercial */
   contactNom?: string;
   contactTel?: string;
+  /** Précision du commercial (ex. « à livrer en camion 12 m ») */
+  commentaireLivraison?: string;
   dateLivraisonPrevue: string | null;
   dateLivraisonReelle: string | null;
   conformite: ConformiteLivraison;
@@ -325,9 +329,11 @@ export interface CreateCommandeInput {
   urgent?: boolean;
   /** Flotte interne : livraison non programmée (pas de date automatique) */
   attenteMotif?: MotifAttente;
-  /** Flotte interne : contact du client sur place (téléphone obligatoire) */
+  /** Flotte interne : contact du client sur place (facultatif) */
   contactNom?: string;
   contactTel?: string;
+  /** Précision du commercial (ex. « à livrer en camion 12 m ») */
+  commentaireLivraison?: string;
 }
 
 export interface CreateCommandeResult {
@@ -347,6 +353,8 @@ export interface CreateCommandeResult {
     attenteLibelle?: string;
     contactNom?: string;
     contactTel?: string;
+    /** Précision du commercial (ex. « à livrer en camion 12 m ») */
+    commentaireLivraison?: string;
   }>;
 }
 

@@ -3,6 +3,7 @@ import { useLocation, Link } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   CalendarClock,
+  UserCheck,
   CalendarCheck,
   CheckCircle2,
   AlertTriangle,
@@ -47,6 +48,7 @@ interface FlotteSection {
 const SECTIONS: FlotteSection[] = [
   { to: "/flotte/aujourdhui",        label: "Aujourd'hui",   icon: CalendarCheck,  description: "Livraisons du jour" },
   { to: "/flotte/en-attente",        label: "À faire",         icon: ListTodo,       description: "Toutes les livraisons à faire" },
+  { to: "/flotte/attribuer",         label: "Attribuer",      icon: UserCheck,       description: "Vue téléphone" },
   { to: "/flotte/planning",          label: "Planning",       icon: Columns3,        description: "Glisser-déposer" },
   { to: "/flotte/planifiees",        label: "Calendrier",      icon: CalendarClock,  description: "Livraisons à venir" },
   { to: "/flotte/carte",             label: "Carte",          icon: MapPin,         description: "Chauffeurs en direct" },

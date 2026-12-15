@@ -14,6 +14,7 @@ import {
   CalendarCheck,
   ListTodo,
   Columns3,
+  UserCheck,
   CalendarDays,
   CheckCircle2,
   AlertTriangle,
@@ -75,7 +76,8 @@ type CompteNav = { role: string; superviseurFlotte?: boolean; niveauFlotte?: str
 export function vuesFlotteAutorisees(user: CompteNav): string[] | null {
   if (user.role !== "chef_flotte" || user.niveauFlotte !== "simple") return null;
   const l = user.vuesFlotte && user.vuesFlotte.length ? user.vuesFlotte : VUES_FLOTTE_SIMPLE_DEFAUT;
-  return l.includes("/flotte/planning") ? l : ["/flotte/planning", ...l];
+  const fixes = ["/flotte/attribuer", "/flotte/planning"];
+  return [...fixes, ...l.filter((v) => !fixes.includes(v))];
 }
 
 /** Sous-menu « Flotte interne » visible pour ce compte (restreint en visibilité simple). */
@@ -93,6 +95,7 @@ export function estRoleTerrain(role: string): boolean {
 export const FLOTTE_SOUS_MENU: NavChild[] = [
   { to: "/flotte/aujourdhui",      label: "Aujourd'hui",     icon: CalendarCheck, section: "Livraisons" },
   { to: "/flotte/en-attente",      label: "À faire",         icon: ListTodo,      section: "Livraisons" },
+  { to: "/flotte/attribuer",       label: "Attribuer",       icon: UserCheck,     section: "Livraisons" },
   { to: "/flotte/planning",        label: "Planning",        icon: Columns3,      section: "Livraisons" },
   { to: "/flotte/planifiees",      label: "Calendrier",      icon: CalendarDays,  section: "Livraisons" },
   { to: "/flotte/carte",           label: "Carte en direct", icon: MapPin,        section: "Chauffeurs et camions" },

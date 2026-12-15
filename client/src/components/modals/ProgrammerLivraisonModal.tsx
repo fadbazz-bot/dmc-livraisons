@@ -11,7 +11,7 @@ import { cn } from "@/lib/cn";
 type Choix = "auto" | "jour_meme" | "date";
 
 /**
- * Programmer une livraison interne qui était « en attente » (transfert, procuration, feu vert du client).
+ * Programmer une livraison interne qui était « en attente » (transfert, procurage, feu vert du client).
  * Une fois programmée, elle entre dans le planning du responsable des chauffeurs comme n'importe quelle livraison.
  */
 export function ProgrammerLivraisonModal({ exp, onClose }: { exp: Expedition; onClose: () => void }) {

@@ -264,7 +264,7 @@ function enLivraison(e: ExpD): LivraisonFlotte {
     problemeLivraison: e.problemeLivraison, prepareVeille: e.prepareVeille, typeMouvement: e.typeMouvement, attributionValidee: e.attributionValidee,
     dateReelleSaisie: e.dateReelleSaisie, chauffeurId: e.chauffeurFlotteId ?? "", chauffeurNom: ch?.nom ?? e.chauffeur ?? "",
     chauffeurPlaque: e.plaqueFlotte || ch?.plaque || e.plaque || "",
-    attenteMotif: e.attenteMotif ?? "", attenteLibelle: e.attenteLibelle ?? "", contactNom: e.contactNom ?? "", contactTel: e.contactTel ?? "",
+    attenteMotif: e.attenteMotif ?? "", attenteLibelle: e.attenteLibelle ?? "", contactNom: e.contactNom ?? "", contactTel: e.contactTel ?? "", commentaireLivraison: e.commentaireLivraison ?? "",
   };
 }
 
@@ -877,12 +877,13 @@ async function traiter(action: string, p: any): Promise<any> {
       const cmdId = prochainId("CMD");
       const cli = CLIENTS.find((c) => c.nom.toLowerCase() === String(p.nomClient || "").toLowerCase());
       const interne = p.modeLivraison === "interne";
-      const LIBELLES_ATTENTE: Record<string, string> = { transfert: "En attente de transfert", procuration: "En attente de procuration", feu_vert: "En attente du feu vert du client" };
+      const LIBELLES_ATTENTE: Record<string, string> = { transfert: "En attente de transfert", procuration: "En attente de procurage", feu_vert: "En attente du feu vert du client" };
       const attente = interne && p.attenteMotif && LIBELLES_ATTENTE[p.attenteMotif] ? String(p.attenteMotif) : "";
       if (p.attenteMotif && !attente) throw new Error("Motif d'attente inconnu.");
       const urgentFinal = !!p.urgent && !attente;
       const contactTel = interne ? String(p.contactTel ?? "").trim() : "";
-      if (interne && contactTel.replace(/\D/g, "").length < 8) throw new Error("En livraison interne, le téléphone du contact du client est obligatoire (8 chiffres au moins).");
+      if (interne && contactTel && contactTel.replace(/\D/g, "").length < 8) throw new Error("Le numéro de téléphone du contact est incomplet (8 chiffres au moins), ou laissez-le vide.");
+      const commentaireLivraison = interne ? String(p.commentaireLivraison ?? "").trim().slice(0, 300) : "";
       const contactNom = interne ? String(p.contactNom ?? "").trim() : "";
       const prevue = interne && !attente ? (urgentFinal ? aujourdhui() : calculerDatePrevueLocale(new Date())) : null;
       const out: any[] = [];
@@ -897,13 +898,13 @@ async function traiter(action: string, p: any): Promise<any> {
           plaque: null, chauffeur: null, numeroChauffeur: null, numeroBL: null, photoChargement: null, motifRetard: null, commentaireRetard: null, validationControleur: null,
           controleurEmail: null, commentaireControleur: null, dureePreparation: null, dureeService: null, dureeAttente: null, modeLivraison: interne ? "interne" : "externe",
           urgent: urgentFinal, dateLivraisonPrevue: prevue, chauffeurFlotteId: null, confirmeNav: false,
-          attenteMotif: attente as ExpD["attenteMotif"], attenteLibelle: attente ? LIBELLES_ATTENTE[attente] : "", contactNom, contactTel, nbPhotosChargement: 0, dossierPhotosUrl: null,
+          attenteMotif: attente as ExpD["attenteMotif"], attenteLibelle: attente ? LIBELLES_ATTENTE[attente] : "", contactNom, contactTel, commentaireLivraison, nbPhotosChargement: 0, dossierPhotosUrl: null,
           clientRefId: cli?.id ?? "", commercialNom: p.commercialNom || u?.nom || "", commentaireSuivi: "", etat: "en_attente", raisonNonLivre: "", problemeLivraison: "",
           prepareVeille: "", typeMouvement: "livraison", attributionValidee: false, dateReelleSaisie: null, motifFlotte: "", plaqueFlotte: "", mission: null,
           codeRetrait: String(Math.floor(1000 + Math.random() * 9000)),
         };
         s.exps.unshift(e);
-        out.push({ id, numExpedition: e.numExpedition, zone, magasinLabel: zone, magasinEmail: x.magasinEmail ?? "", magasinNom: x.magasinNom ?? resp?.nom ?? "", modeLivraison: e.modeLivraison, dateLivraisonPrevue: prevue, urgent: urgentFinal, attenteMotif: e.attenteMotif, attenteLibelle: e.attenteLibelle, contactNom, contactTel });
+        out.push({ id, numExpedition: e.numExpedition, zone, magasinLabel: zone, magasinEmail: x.magasinEmail ?? "", magasinNom: x.magasinNom ?? resp?.nom ?? "", modeLivraison: e.modeLivraison, dateLivraisonPrevue: prevue, urgent: urgentFinal, attenteMotif: e.attenteMotif, attenteLibelle: e.attenteLibelle, contactNom, contactTel, commentaireLivraison });
       });
       sauver();
       return { ok: true, cmdId, expeditions: out };
@@ -1066,9 +1067,9 @@ async function traiter(action: string, p: any): Promise<any> {
       const niveau = u?.niveauFlotte === "simple" ? "simple" : "complet";
       return { niveau, vues: niveau === "simple" ? vuesSimpleDemo() : null, superviseurFlotte: !!u?.superviseurFlotte };
     }
-    case "getVuesFlotteSimple": return { ok: true, vues: vuesSimpleDemo(), defaut: VUES_FLOTTE_SIMPLE_DEFAUT, fixes: ["/flotte/planning"], catalogue: FLOTTE_SOUS_MENU.map((c) => c.to).filter((t) => t !== "/flotte/securite") };
+    case "getVuesFlotteSimple": return { ok: true, vues: vuesSimpleDemo(), defaut: VUES_FLOTTE_SIMPLE_DEFAUT, fixes: ["/flotte/attribuer", "/flotte/planning"], catalogue: FLOTTE_SOUS_MENU.map((c) => c.to).filter((t) => t !== "/flotte/securite") };
     case "setVuesFlotteSimple": {
-      const l = Array.from(new Set<string>(["/flotte/planning", ...(Array.isArray(p.vues) ? p.vues.map(String) : [])]));
+      const l = Array.from(new Set<string>(["/flotte/attribuer", "/flotte/planning", ...(Array.isArray(p.vues) ? p.vues.map(String) : [])]));
       try { localStorage.setItem("dmc-demo-vues-simple", JSON.stringify(l)); } catch { /* démo : sans stockage on garde la valeur par défaut */ }
       return { ok: true, vues: l };
     }
@@ -1200,7 +1201,7 @@ async function traiter(action: string, p: any): Promise<any> {
         const m = e.mission;
         return {
           expId: e.id, numCmd: e.numCmdNav, client: e.nomClient, adresse: cli?.lieu ?? "", contact: e.contactNom || (cli?.contact ?? ""), telephone: e.contactTel || (cli ? telephoneClient(CLIENTS.indexOf(cli)) : ""), contactDonneParCommercial: !!e.contactTel,
-          commentaireClient: s.clients.find((c) => c.id === e.clientRefId)?.commentaire ?? "", demandeDecharge: !!s.clients.find((c) => c.id === e.clientRefId)?.demandeDecharg,
+          commentaireClient: s.clients.find((c) => c.id === e.clientRefId)?.commentaire ?? "", commentaireLivraison: e.commentaireLivraison ?? "", demandeDecharge: !!s.clients.find((c) => c.id === e.clientRefId)?.demandeDecharg,
           datePrevue: e.dateLivraisonPrevue ?? "", urgent: !!e.urgent, typeMouvement: e.typeMouvement, commentaire: e.commentaireSuivi, etat: e.etat,
           statut: (m?.statut ?? "a_recuperer") as StatutMission, point: pt ?? null, pointConnu: !!pt, tRecupere: m?.tRecupere ?? null, tArrive: m?.tArrive ?? null,
           tLivre: m?.tLivre ?? null, tEchec: m?.tEchec ?? null, echecMotif: m?.echecMotif ?? "",
@@ -1760,6 +1761,9 @@ async function traiter(action: string, p: any): Promise<any> {
     }
 
     // ── Administration ──────────────────────────────────────────────────────
+    case "nettoyageInternesEtat": return { ok: true, hier: new Date(Date.now() - 86400000).toISOString().slice(0, 10), total: 0, exemples: [], auto: true };
+    case "nettoyerLivraisonsInternes": return { ok: true, supprimees: 0, hier: new Date(Date.now() - 86400000).toISOString().slice(0, 10) };
+    case "setPurgeInternesAuto": return { ok: true, auto: p.actif === true || p.actif === "true" };
     case "adminCompterDonnees": return { ok: true, comptes: {
       EXPEDITIONS: s.exps.length, COMMANDES: new Set(s.exps.map((e) => e.cmdId)).size, NON_CONFORMITES: s.ncs.length, UTILISATEURS: s.utilisateurs.length,
       FLOTTE_CHAUFFEURS: s.chauffeurs.length, CLIENTS_LIVRAISON_INTERNE: s.clients.length, MOTIFS_RETARD: s.motifs.length, MOTIFS_RETARD_FLOTTE: s.motifsFlotte.length, CORBEILLE: 0,

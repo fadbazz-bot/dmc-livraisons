@@ -19,6 +19,7 @@ import AujourdhuiPage from "@/pages/flotte/Aujourdhui";
 import PlanifieesPage from "@/pages/flotte/Planifiees";
 import EnAttentePage from "@/pages/flotte/EnAttente";
 import PlanningPage from "@/pages/flotte/Planning";
+import AttribuerPage from "@/pages/flotte/Attribuer";
 import EffectueesPage from "@/pages/flotte/Effectuees";
 import NonConformitesPage from "@/pages/flotte/NonConformites";
 import KpiFlottePage from "@/pages/flotte/KpiFlotte";
@@ -102,6 +103,7 @@ function AppRouter() {
       <Route path="/flotte/aujourdhui"      component={AujourdhuiPage} />
       <Route path="/flotte/en-attente"      component={EnAttentePage} />
       <Route path="/flotte/planifiees"      component={PlanifieesPage} />
+      <Route path="/flotte/attribuer"       component={AttribuerPage} />
       <Route path="/flotte/planning"        component={PlanningPage} />
       <Route path="/flotte/effectuees"      component={EffectueesPage} />
       <Route path="/flotte/non-conformites" component={NonConformitesPage} />

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Hourglass, Phone } from "lucide-react";
+import { CheckCircle2, Hourglass, Phone, MessageSquare } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { ChauffeurFlotte, EtatLivraison, LivraisonFlotte, PrepareVeille, TypeMouvement } from "@/types/domain";
 import { useToast } from "@/components/Toast";
@@ -189,6 +189,12 @@ function Ligne({
         <div className="font-medium text-slate-900 truncate max-w-[220px]" title={l.nomClient}>
           {l.nomClient || "—"}
         </div>
+        {l.commentaireLivraison && (
+          <div className="flex items-start gap-1 text-[11px] font-medium text-amber-800" title="Précision du commercial">
+            <MessageSquare className="mt-0.5 h-3 w-3 shrink-0" />
+            <span className="max-w-[220px] whitespace-normal">{l.commentaireLivraison}</span>
+          </div>
+        )}
         {l.contactTel && (
           <div className="flex items-center gap-1 text-[11px] text-slate-700">
             <Phone className="h-3 w-3 shrink-0 text-slate-400" />

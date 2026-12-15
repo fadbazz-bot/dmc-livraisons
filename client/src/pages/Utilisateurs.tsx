@@ -218,7 +218,7 @@ function VuesSimpleModal({ onClose }: { onClose: () => void }) {
   const { data, isLoading, error } = useQuery({ queryKey: ["vues-flotte-simple"], queryFn: () => api.referentiels.vuesFlotteSimple() });
   const [choix, setChoix] = useState<string[] | null>(null);
   const vues = choix ?? data?.vues ?? [];
-  const fixes = data?.fixes ?? ["/flotte/planning"];
+  const fixes = data?.fixes ?? ["/flotte/attribuer", "/flotte/planning"];
   const ecrans = FLOTTE_SOUS_MENU.filter((c) => data?.catalogue.includes(c.to));
   const rubriques = Array.from(new Set(ecrans.map((c) => c.section)));
 

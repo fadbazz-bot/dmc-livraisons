@@ -54,6 +54,7 @@ export default function NouvelleDemandePage() {
   const attenteMotif: MotifAttente | undefined = planif === "auto" || planif === "jour_meme" ? undefined : planif;
   const [contactNom, setContactNom] = useState("");   // contact du client sur place (livraison interne)
   const [contactTel, setContactTel] = useState("");
+  const [commentaireLivraison, setCommentaireLivraison] = useState("");   // précision pour la livraison interne (ex. camion 6 m / 12 m)
   const [commandes, setCommandes] = useState<string[]>([]); // N° de commande à livrer (un ou plusieurs)
   const [saisieCmd, setSaisieCmd] = useState("");
   const [erreurCmd, setErreurCmd] = useState("");
@@ -199,9 +200,9 @@ export default function NouvelleDemandePage() {
       toast.error("Coche au moins un magasin de livraison.");
       return;
     }
-    // En mode interne, le contact du client (téléphone) est obligatoire : le responsable des chauffeurs et le chauffeur en ont besoin
-    if (modeLivraison === "interne" && contactTel.replace(/\D/g, "").length < 8) {
-      toast.error("En livraison interne, indique le numéro de téléphone du contact du client (8 chiffres au moins).");
+    // Le contact est facultatif ; s'il est saisi, le numéro doit être complet
+    if (modeLivraison === "interne" && contactTel.trim() && contactTel.replace(/\D/g, "").length < 8) {
+      toast.error("Le numéro du contact est incomplet (8 chiffres au moins) : complète-le ou laisse-le vide.");
       return;
     }
     // En mode interne, le client est obligatoire (vérification whitelist)
@@ -234,7 +235,8 @@ export default function NouvelleDemandePage() {
       urgent: modeLivraison === "interne" && urgent ? true : undefined,
       attenteMotif: modeLivraison === "interne" ? attenteMotif : undefined,
       contactNom: modeLivraison === "interne" ? contactNom.trim() || undefined : undefined,
-      contactTel: modeLivraison === "interne" ? contactTel.trim() : undefined,
+      contactTel: modeLivraison === "interne" ? contactTel.trim() || undefined : undefined,
+      commentaireLivraison: modeLivraison === "interne" ? commentaireLivraison.trim() || undefined : undefined,
       expeditions: selectedMagasins.map((mag) => ({
         zone: mag.label,
         magasinId: mag.id,
@@ -345,10 +347,15 @@ export default function NouvelleDemandePage() {
                   <input id="contactNom" type="text" value={contactNom} onChange={(e) => setContactNom(e.target.value)} placeholder="Nom (facultatif)" autoComplete="off" className="input" />
                 </div>
                 <div>
-                  <label htmlFor="contactTel" className="label">Téléphone du contact <span className="text-red-500">*</span></label>
-                  <input id="contactTel" type="tel" inputMode="tel" value={contactTel} onChange={(e) => setContactTel(e.target.value)} placeholder="77 000 00 00" autoComplete="off" className="input" />
+                  <label htmlFor="contactTel" className="label">Téléphone du contact</label>
+                  <input id="contactTel" type="tel" inputMode="tel" value={contactTel} onChange={(e) => setContactTel(e.target.value)} placeholder="Facultatif · 77 000 00 00" autoComplete="off" className="input" />
                 </div>
-                <p className="sm:col-span-2 text-xs text-slate-500">Ce contact est transmis au responsable des chauffeurs et au chauffeur, qui l'appelle à l'approche de la livraison.</p>
+                <div className="sm:col-span-2">
+                  <label htmlFor="commentaireLivraison" className="label">Précision pour la livraison</label>
+                  <textarea id="commentaireLivraison" value={commentaireLivraison} onChange={(e) => setCommentaireLivraison(e.target.value)} maxLength={300} rows={2}
+                    placeholder="Ex. à livrer en camion 6 m, ou 12 m · accès étroit · livrer avant 15 h" className="input" />
+                </div>
+                <p className="sm:col-span-2 text-xs text-slate-500">Le contact (facultatif) et la précision sont transmis au responsable des chauffeurs et au chauffeur.</p>
               </div>
             )}
           </div>

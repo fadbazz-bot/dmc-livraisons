@@ -4,7 +4,7 @@ import { dansPeriode, periodeDepuisPreset, periodeDepuisSauvegarde, type Periode
 import { SITES, memeMagasin, porteeDe, siteDeZone } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Search, RefreshCw, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera, Hourglass, Phone, CalendarClock } from "lucide-react";
+import { Search, RefreshCw, FileText, X, Plus, SlidersHorizontal, Clock, User, Truck, Hash, Camera, Hourglass, Phone, CalendarClock, MessageSquare } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { Expedition, StatutExpedition } from "@/types/domain";
 import { StatutBadge, STATUT_BAR } from "@/components/StatutBadge";
@@ -534,6 +534,12 @@ function ExpeditionRow({
               <span className="inline-flex items-center gap-1.5">
                 <Clock className="h-3.5 w-3.5" />
                 {formatDuree(exp.dureeService)}
+              </span>
+            )}
+            {exp.commentaireLivraison && (
+              <span className="inline-flex items-center gap-1.5 text-slate-700" title="Précision du commercial">
+                <MessageSquare className="h-3.5 w-3.5" />
+                {exp.commentaireLivraison}
               </span>
             )}
             {exp.contactTel && (

@@ -143,11 +143,13 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.strictEqual(lue.contactTel, "771234567", "téléphone numérique renvoyé en texte");
   ligneA[col("CONTACT_TEL")] = "77 123 45 67";
 
-  // Le téléphone est obligatoire en interne (nom facultatif), 8 chiffres au moins
-  assert.throws(() => creer("CV-MC901", { contactTel: "" }), /téléphone du contact/);
-  assert.throws(() => creer("CV-MC901", { contactTel: "123" }), /téléphone du contact/);
-  assert.equal(feuilles.COMMANDES.length, 2, "rien n'est écrit quand le contact manque");
+  // Le contact est facultatif ; un numéro saisi doit être complet (8 chiffres au moins)
+  assert.throws(() => creer("CV-MC901", { contactTel: "123" }), /incomplet/);
+  assert.equal(feuilles.COMMANDES.length, 2, "rien n'est écrit quand le numéro est incomplet");
   const sansNom = creer("CV-MC902", { contactNom: "" }); assert.equal(sansNom.expeditions[0].contactNom, "");
+  // Sans aucun contact, avec une précision (camion 12 m) : accepté, la précision est conservée et nettoyée
+  const sansContact = creer("CV-MC903", { contactNom: "", contactTel: "", commentaireLivraison: "  Camion   12 m, accès étroit " });
+  assert.equal(sansContact.expeditions[0].contactTel, ""); assert.equal(sansContact.expeditions[0].commentaireLivraison, "Camion 12 m, accès étroit");
 
   // En attente : pas de date, pas d'urgence, motif conservé
   for (const motif of ["transfert", "procuration", "feu_vert"]) {
@@ -194,7 +196,7 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.equal(run(`niveauFlotteDe_({ ROLE: "chef_flotte", NIVEAU_FLOTTE: " Simple " })`), "simple");
   assert.equal(run(`niveauFlotteDe_({ ROLE: "admin", NIVEAU_FLOTTE: "simple" })`), "complet", "le niveau ne concerne que le responsable des chauffeurs");
   const defaut = J(run(`vuesFlotteSimple_()`));
-  assert.deepEqual(defaut, ["/flotte/planning", "/flotte/planifiees"]);
+  assert.deepEqual(defaut, ["/flotte/attribuer", "/flotte/planning", "/flotte/planifiees"]);
   const act = J(run(`actionsFlotteSimple_()`));
   assert.ok(act.includes("getMonAccesFlotte") && act.includes("assignChauffeurLivraison") && act.includes("replanifierLivraison"), "Kanban : attribuer, valider, replanifier");
   assert.ok(!act.includes("getKpiFlotte") && !act.includes("addUser") && !act.includes("getCarburant"), "le reste est refusé");
@@ -203,7 +205,7 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.throws(() => run(`setVuesFlotteSimple({ vues: ["/flotte/nimporte"] })`), /Vue inconnue/);
   assert.throws(() => run(`setVuesFlotteSimple({ vues: "pas une liste" })`), /inconnue/);
   const ok = J(run(`setVuesFlotteSimple({ vues: ["/flotte/carte"] })`));
-  assert.deepEqual(ok.vues, ["/flotte/planning", "/flotte/carte"]);
+  assert.deepEqual(ok.vues, ["/flotte/attribuer", "/flotte/planning", "/flotte/carte"]);
   assert.ok(J(run(`actionsFlotteSimple_()`)).length > act.length, "plus de vues = plus d'actions permises");
   assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "complet", vues: null, superviseurFlotte: false });
   // Commercial « superviseur flotte » : le flag est renvoyé (le menu « Flotte interne » en dépend)
@@ -211,7 +213,7 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   assert.strictEqual(run(`estSuperviseurFlotte_({ SUPERVISEUR_FLOTTE: true })`), true);
   assert.strictEqual(run(`estSuperviseurFlotte_({ SUPERVISEUR_FLOTTE: "" })`), false);
   run(`ncUser_ = function() { return { ROLE: "chef_flotte", NIVEAU_FLOTTE: "simple" }; };`);
-  assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "simple", vues: ["/flotte/planning", "/flotte/carte"], superviseurFlotte: false });
+  assert.deepEqual(J(run(`getMonAccesFlotte({ acteurEmail: "chef@dmc" })`)), { niveau: "simple", vues: ["/flotte/attribuer", "/flotte/planning", "/flotte/carte"], superviseurFlotte: false });
   assert.ok(!J(run(`getVuesFlotteSimple()`)).catalogue.includes("/flotte/securite"), "Sécurité reste réservée à l'administrateur");
   assert.throws(() => run(`niveauFlotteSaisi_("expert")`), /inconnu/);
   assert.equal(run(`niveauFlotteSaisi_("")`), "complet");
@@ -395,4 +397,38 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   const refus = J(run(`(function() { setFiliale_("dla"); try { return googleLogin({ credential: "x" }); } finally { setFiliale_("dmc"); } })()`));
   assert.match(refus.error || "", /n'est pas autorisé/, "un inconnu reste refusé");
   console.log("✓ filiales : classeur, jeton, caches, réglages, sites, magasins, groupe : OK");
+}
+
+// 8. Nettoyage des anciennes livraisons internes + étiquetage du responsable des chauffeurs
+{
+  const sauveFormat = ctx.Utilities.formatDate;
+  ctx.Utilities.formatDate = (d, tz, f) => new Date(d).toISOString().slice(0, f === "yyyy-MM-dd" ? 10 : 19);
+  const jour = (n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const tables = {
+    EXPEDITIONS: [
+      { ID: "A", CMD_ID: "C", MODE_LIVRAISON: "interne", DATE_LIVRAISON_PREVUE: jour(-5), ZONE: "M1" },                       // vieille, jamais soldée : nettoyée
+      { ID: "B", CMD_ID: "C", MODE_LIVRAISON: "interne", DATE_LIVRAISON_PREVUE: jour(-1), ZONE: "M1" },                       // hier : gardée
+      { ID: "C", CMD_ID: "C", MODE_LIVRAISON: "interne", DATE_LIVRAISON_PREVUE: jour(-9), ZONE: "M1" },                       // vieille mais livrée : gardée (historique)
+      { ID: "D", CMD_ID: "C", MODE_LIVRAISON: "interne", DATE_LIVRAISON_PREVUE: "", ATTENTE_MOTIF: "procuration", ZONE: "M1" }, // en attente de programmation : gardée
+      { ID: "E", CMD_ID: "C", MODE_LIVRAISON: "externe", DATE_LIVRAISON_PREVUE: jour(-9), ZONE: "M1" },                       // externe : jamais touchée
+      { ID: "F", CMD_ID: "C", MODE_LIVRAISON: "interne", DATE_LIVRAISON_PREVUE: jour(-3), ZONE: "M1" },                       // sans suivi = en attente : nettoyée
+    ],
+    SUIVI_LIVRAISON_INTERNE: [{ EXP_ID: "C", ETAT: "livre" }],
+    COMMANDES: [{ ID: "C", NUM_CMD_NAV: "CV-MC1", NOM_CLIENT: "SEDIMA" }],
+    UTILISATEURS: [
+      { EMAIL: "chef@dmc", ROLE: "chef_flotte", ACTIF: true }, { EMAIL: "chef2@dmc", ROLE: "chef_flotte", ACTIF: true },
+      { EMAIL: "ancien@dmc", ROLE: "chef_flotte", ACTIF: false }, { EMAIL: "awa@dmc", ROLE: "commercial", ACTIF: true },
+    ],
+  };
+  ctx.__tables = tables;
+  run(`getSheet = function(nom) { return { nom: nom }; };
+       sheetToObjects = function(sh) { return __tables[sh.nom] || []; };
+       mention = function(e) { return "@" + e; };`);
+  const r = J(run(`livraisonsInternesAnciennes_()`));
+  assert.deepEqual(r.liste.map((x) => x.id).sort(), ["A", "F"], "seules les anciennes demandes jamais soldées partent");
+  assert.equal(r.hier, jour(-1));
+  assert.equal(r.liste[0].client, "SEDIMA");
+  assert.equal(run(`chefsFlotteMention_()`), "@chef@dmc @chef2@dmc", "tous les responsables actifs sont étiquetés, pas les inactifs ni les autres rôles");
+  ctx.Utilities.formatDate = sauveFormat;
+  console.log("✓ nettoyage des anciennes livraisons internes et étiquetage du responsable : OK");
 }

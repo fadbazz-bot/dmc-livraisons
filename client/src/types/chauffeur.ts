@@ -20,6 +20,8 @@ export interface MissionChauffeur {
   contact: string;
   telephone: string;
   commentaireClient: string;
+  /** Précision donnée par le commercial pour cette livraison (ex. camion 12 m) */
+  commentaireLivraison?: string;
   /** Le contact/téléphone ci-dessus a été donné par le commercial pour cette livraison */
   contactDonneParCommercial?: boolean;
   demandeDecharge: boolean;

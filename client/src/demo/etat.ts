@@ -445,7 +445,7 @@ export function construireEtat(now: number = Date.now()): Etat {
   const sansDate = null as unknown as string;
   interne(null, "Parc Dakar", 4, "en_attente", 95, sansDate, { extra: { attenteMotif: "transfert", attenteLibelle: "En attente de transfert", contactNom: "Mme Fall", contactTel: "78 300 41 07" } });
   interne(null, "Showroom Dakar", 7, "en_attente", 70, sansDate, { extra: { attenteMotif: "feu_vert", attenteLibelle: "En attente du feu vert du client", contactTel: "76 220 15 90" } });
-  interne(null, "Dépôt Diamniadio", 11, "en_attente", 40, sansDate, { extra: { attenteMotif: "procuration", attenteLibelle: "En attente de procuration", contactNom: "M. Ba", contactTel: "77 118 63 52" } });
+  interne(null, "Dépôt Diamniadio", 11, "en_attente", 40, sansDate, { extra: { attenteMotif: "procuration", attenteLibelle: "En attente de procurage", contactNom: "M. Ba", contactTel: "77 118 63 52" } });
 
   // ─── Suivi : étiquettes de conformité, avis ─────────────────────────────────────
   const avis: Record<string, AvisD> = {};

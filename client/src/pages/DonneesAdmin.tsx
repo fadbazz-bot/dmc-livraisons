@@ -88,10 +88,73 @@ export default function DonneesAdminPage() {
         </div>
       </PageHeader>
 
+      <NettoyageInternes email={email} />
+
       <RecalculTemps email={email} />
 
       {onglet === CORBEILLE ? <CorbeilleVue email={email} /> : <OngletVue key={onglet} email={email} table={onglet} />}
     </div>
+  );
+}
+
+// ─── Anciennes livraisons internes qui traînent ──────────────────────────────
+
+function NettoyageInternes({ email }: { email: string }) {
+  const toast = useToast();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["admin-nettoyage-internes"], queryFn: () => api.admin.nettoyageInternesEtat(email), enabled: !!email });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["admin-nettoyage-internes"] });
+    qc.invalidateQueries({ queryKey: ["admin-comptes"] });
+    qc.invalidateQueries({ queryKey: ["flotte-livraisons"] });
+  };
+  const nettoyer = useMutation({
+    mutationFn: () => api.admin.nettoyerInternes({ acteurEmail: email, confirmation: "NETTOYER" }),
+    onSuccess: (r) => { toast.success(`${r.supprimees} demande(s) mise(s) à la corbeille`); refresh(); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  const auto = useMutation({
+    mutationFn: (actif: boolean) => api.admin.nettoyageInternesAuto({ acteurEmail: email, actif }),
+    onSuccess: (r) => { toast.success(r.auto ? "Nettoyage automatique activé" : "Nettoyage automatique coupé"); refresh(); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Erreur"),
+  });
+  const d = q.data;
+  return (
+    <section className="mx-4 mt-3 rounded-lg border border-line bg-white p-3 sm:mx-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-slate-900">Anciennes livraisons internes</p>
+          <p className="text-xs text-slate-500">
+            Demandes jamais soldées dont la date prévue est avant hier{d ? ` (${d.hier})` : ""}. On garde hier et les livraisons terminées ;
+            le reste va à la corbeille, restaurable ci-dessous.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className={cn("rounded-full px-2.5 py-1 text-sm font-semibold", d && d.total > 0 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800")}>
+            {q.isLoading ? "…" : d?.total ? `${d.total} à nettoyer` : "Rien à nettoyer"}
+          </span>
+          <button
+            className="btn-primary"
+            disabled={!d?.total || nettoyer.isPending}
+            onClick={() => { if (window.confirm(`Mettre ${d?.total} demande(s) à la corbeille ? Vous pourrez les restaurer.`)) nettoyer.mutate(); }}
+          >
+            {nettoyer.isPending ? "Nettoyage…" : "Nettoyer maintenant"}
+          </button>
+        </div>
+      </div>
+      {!!d?.exemples.length && (
+        <ul className="mt-2 grid gap-1 text-xs text-slate-600 sm:grid-cols-2">
+          {d.exemples.slice(0, 6).map((x) => (
+            <li key={x.id} className="truncate">{x.datePrevue} · {x.client || "—"} · {x.numCmd} · {x.zone}</li>
+          ))}
+          {d.total > 6 && <li className="text-slate-400">… et {d.total - 6} autre(s)</li>}
+        </ul>
+      )}
+      <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
+        <input type="checkbox" checked={!!d?.auto} disabled={!d || auto.isPending} onChange={(e) => auto.mutate(e.target.checked)} />
+        Nettoyer automatiquement chaque nuit (avec la sauvegarde quotidienne)
+      </label>
+    </section>
   );
 }
 

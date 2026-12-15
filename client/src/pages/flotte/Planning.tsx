@@ -4,7 +4,7 @@ import {
   DndContext, DragOverlay, PointerSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors,
   type DragEndEvent, type DragStartEvent,
 } from "@dnd-kit/core";
-import { ChevronLeft, ChevronRight, GripVertical, Pencil, Search, Truck, User, Ban, CheckCircle2, Users, CalendarDays, Workflow, Hourglass, Phone } from "lucide-react";
+import { ChevronLeft, ChevronRight, GripVertical, Pencil, Search, Truck, User, Ban, CheckCircle2, Users, CalendarDays, Workflow, Hourglass, Phone, MessageSquare } from "lucide-react";
 import { api } from "@/api/appsScript";
 import type { ChauffeurFlotte, LivraisonFlotte } from "@/types/domain";
 import { FlotteLayout } from "@/components/FlotteLayout";
@@ -41,7 +41,7 @@ const ajouter = (dateIso: string, n: number) => iso(new Date(new Date(dateIso + 
 const court = (dateIso: string) =>
   new Intl.DateTimeFormat("fr-FR", { weekday: "short", day: "2-digit", month: "2-digit", timeZone: "UTC" }).format(new Date(dateIso + "T00:00:00Z"));
 
-const LIBELLE_ATTENTE_COURT: Record<string, string> = { transfert: "Transfert", procuration: "Procuration", feu_vert: "Feu vert client" };
+const LIBELLE_ATTENTE_COURT: Record<string, string> = { transfert: "Transfert", procuration: "Procurage", feu_vert: "Feu vert client" };
 
 interface Colonne {
   id: string;
@@ -125,7 +125,7 @@ export default function PlanningPage() {
     if (mode === "jour") {
       const attendue = visibles.filter((l) => l.etat === "en_attente" && l.dateLivraisonPrevue);
       const cols: Colonne[] = [
-        { id: "j:attente", titre: "En attente de programmation", sous: "transfert, procuration, feu vert : glisse sur un jour", items: visibles.filter((l) => l.etat === "en_attente" && l.attenteMotif).sort(tri), tone: "alerte", ferme: true, messageRefus: "Une livraison se met en attente à la saisie de la demande (le commercial choisit le motif). Ici, on la programme en la glissant sur un jour." },
+        { id: "j:attente", titre: "En attente de programmation", sous: "transfert, procurage, feu vert : glisse sur un jour", items: visibles.filter((l) => l.etat === "en_attente" && l.attenteMotif).sort(tri), tone: "alerte", ferme: true, messageRefus: "Une livraison se met en attente à la saisie de la demande (le commercial choisit le motif). Ici, on la programme en la glissant sur un jour." },
         { id: "j:retard", titre: "En retard", items: attendue.filter((l) => l.dateLivraisonPrevue! < today).sort(tri), tone: "rouge", ferme: true },
       ];
       for (let i = 0; i < 7; i++) {
@@ -333,7 +333,7 @@ export default function PlanningPage() {
         {mode === "chauffeur" && !isLoading && nbEnAttente > 0 && (
           <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
             <Hourglass className="mr-1 inline h-3.5 w-3.5" />
-            {nbEnAttente} livraison(s) en attente de programmation (transfert, procuration ou feu vert du client) : elles n'ont pas de date. Programme-les dans la vue « Par jour » pour pouvoir les attribuer.
+            {nbEnAttente} livraison(s) en attente de programmation (transfert, procurage ou feu vert du client) : elles n'ont pas de date. Programme-les dans la vue « Par jour » pour pouvoir les attribuer.
           </p>
         )}
         {mode === "chauffeur" && !isLoading && nbJourChauffeur === 0 && (
@@ -467,6 +467,12 @@ function CarteKanban({
             <span className={cn("mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold", enRetard ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-700")}>
               {libelleJour(l.dateLivraisonPrevue, today)}
             </span>
+          )}
+          {l.commentaireLivraison && (
+            <div className="mt-1 flex items-start gap-1 text-[11px] font-medium text-amber-800">
+              <MessageSquare className="mt-0.5 h-3 w-3 shrink-0" />
+              <span className="whitespace-normal">{l.commentaireLivraison}</span>
+            </div>
           )}
           {l.contactTel && (
             <div className="mt-1 flex items-center gap-1 text-[11px] text-slate-700" onPointerDown={(e) => e.stopPropagation()}>

@@ -91,12 +91,13 @@ const COL_EXP = {
                           // (pas de date prévue automatique ; le responsable des chauffeurs ou le commercial la programme ensuite)
   CONTACT_NOM:39,         // contact sur place donné par le commercial (livraison interne)
   CONTACT_TEL:40,         // téléphone de ce contact
+  COMMENTAIRE_LIVRAISON:41, // précision du commercial (ex. « à livrer en camion 12 m »)
 };
 
 /** Motifs pour lesquels une livraison interne n'est pas planifiée automatiquement (J+1 / J+2). */
 const ATTENTE_MOTIFS = {
   transfert:   "En attente de transfert",
-  procuration: "En attente de procuration",
+  procuration: "En attente de procurage",
   feu_vert:    "En attente du feu vert du client",
 };
 function attenteMotifDe_(e) {
@@ -328,6 +329,9 @@ function handleRequest(e) {
       "adminRecalculerTempsService": () => adminRecalculerTempsService(params),
       "adminListerDonnees":     () => adminListerDonnees(params),
       "adminSupprimerLignes":   () => adminSupprimerLignes(params),
+      "nettoyageInternesEtat":  () => nettoyageInternesEtat(params),
+      "nettoyerLivraisonsInternes": () => nettoyerLivraisonsInternes(params),
+      "setPurgeInternesAuto":   () => setPurgeInternesAuto(params),
       "adminListerCorbeille":   () => adminListerCorbeille(params),
       "adminRestaurer":         () => adminRestaurer(params),
       "adminViderCorbeille":    () => adminViderCorbeille(params),
@@ -513,7 +517,7 @@ let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
 const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
   "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
   "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID",
-  "GPS_KEY", "CONTACT_TEL_TEXTE"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
+  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
 
 /** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
 const TYPES_MAGASIN = [
@@ -1510,7 +1514,7 @@ function createCommande(params) {
   const numCmdNav = saisieCmd.nums.join(" / ");
 
   const mode = (modeLivraison === "interne") ? "interne" : "externe";
-  // Livraison interne : le commercial choisit « jour même », « en attente » (transfert, procuration, feu vert du client)
+  // Livraison interne : le commercial choisit « jour même », « en attente » (transfert, procurage, feu vert du client)
   // ou rien (date automatique J+1 / J+2). Une livraison en attente n'a pas de date prévue : elle attend d'être programmée.
   const attenteMotif = mode === "interne" ? String(params.attenteMotif || "").trim() : "";
   if (attenteMotif && !ATTENTE_MOTIFS[attenteMotif]) throw new Error("Motif d'attente inconnu : " + attenteMotif);
@@ -1518,6 +1522,7 @@ function createCommande(params) {
   const urgent = mode === "interne" && !attenteMotif && (params.urgent === true || String(params.urgent) === "true");
   // Contact du client pour la livraison interne : visible du responsable des chauffeurs et du chauffeur
   const contact = mode === "interne" ? contactLivraison_(params.contactNom, params.contactTel) : { nom: "", tel: "" };
+  const commentaire = mode === "interne" ? commentaireLivraison_(params.commentaireLivraison) : "";
   // Date prévue auto pour les livraisons internes (selon règles métier DMC) ; urgence = aujourd'hui ; attente = aucune
   const datePrevue = mode === "interne"
     ? (attenteMotif ? "" : (urgent ? Utilities.formatDate(new Date(), "Africa/Dakar", "yyyy-MM-dd") : calculerDateLivraisonPrevue(null)))
@@ -1527,6 +1532,7 @@ function createCommande(params) {
     ensureEnteteExp_(COL_EXP.ATTENTE_MOTIF, "AttenteMotif");
     ensureEnteteExp_(COL_EXP.CONTACT_NOM, "ContactNom");
     ensureEnteteExp_(COL_EXP.CONTACT_TEL, "ContactTel");
+    ensureEnteteExp_(COL_EXP.COMMENTAIRE_LIVRAISON, "CommentaireLivraison");
     contactTelEnTexte_();
   }
 
@@ -1567,11 +1573,13 @@ function createCommande(params) {
       attenteMotif,       // ATTENTE_MOTIF
       contact.nom,        // CONTACT_NOM
       contact.tel,        // CONTACT_TEL
+      commentaire,        // COMMENTAIRE_LIVRAISON
     ]);
     addEvenement(expId, "T0", commercialEmail, params.commercialNom || commercialEmail, t0,
       "Instruction de préparation — " + (mode === "interne"
         ? `livraison interne ${attenteMotif ? "NON PROGRAMMÉE (" + ATTENTE_MOTIFS[attenteMotif].toLowerCase() + ")" : urgent ? "URGENTE jour même" : "(prévue " + datePrevue + ")"}` +
-          (contact.tel ? " — contact : " + (contact.nom ? contact.nom + " " : "") + contact.tel : "")
+          (contact.tel || contact.nom ? " — contact : " + (contact.nom ? contact.nom + " " : "") + contact.tel : "") +
+          (commentaire ? " — précision : " + commentaire : "")
         : "livraison externe"));
     createdExps.push({
       id: expId,
@@ -1588,6 +1596,8 @@ function createCommande(params) {
       attenteLibelle: attenteMotif ? ATTENTE_MOTIFS[attenteMotif] : "",
       contactNom: contact.nom,
       contactTel: contact.tel,
+      commentaireLivraison: commentaire,
+      modeLivraisonPrevu: mode,
     });
 
     // Si livraison interne, créer une ligne dans SUIVI_LIVRAISON_INTERNE
@@ -1612,12 +1622,17 @@ function createCommande(params) {
 }
 
 /** Écrit l'en-tête d'une colonne ajoutée après coup (feuilles déjà en production). */
-/** Contact sur place d'une livraison interne : téléphone obligatoire (8 chiffres au moins), nom facultatif. */
+/** Contact sur place d'une livraison interne : facultatif (nom et téléphone). Un téléphone saisi doit être complet (8 chiffres au moins). */
 function contactLivraison_(nom, tel) {
   const n = String(nom || "").replace(/\s+/g, " ").trim().substring(0, 80);
   const t = String(tel || "").replace(/[^\d+ ().-]/g, "").replace(/\s+/g, " ").trim().substring(0, 30);
-  if (t.replace(/\D/g, "").length < 8) throw new Error("Livraison interne : indiquez le numéro de téléphone du contact du client (8 chiffres au moins)");
+  if (t && t.replace(/\D/g, "").length < 8) throw new Error("Le numéro de téléphone du contact est incomplet (8 chiffres au moins), ou laissez-le vide");
   return { nom: n, tel: t };
+}
+
+/** Précision libre du commercial sur la livraison interne (longueur du camion, accès, horaires…). */
+function commentaireLivraison_(texte) {
+  return String(texte || "").replace(/\s+/g, " ").trim().substring(0, 300);
 }
 
 /** Colonne du téléphone de contact en texte (sinon Sheets enregistre « 771234567 » comme un nombre et perd les « 0 » ou « + » du début). Une fois par filiale. */
@@ -1639,12 +1654,21 @@ function ensureEnteteExp_(colIdx, libelle) {
   } catch (e) {}
 }
 
+/** Mentions Chat des responsables des chauffeurs actifs de la filiale (texte vide s'il n'y en a pas). */
+function chefsFlotteMention_() {
+  try {
+    return sheetToObjects(getSheet("UTILISATEURS"), COL_USR)
+      .filter(function(u) { return u.ROLE === "chef_flotte" && u.ACTIF !== false && String(u.ACTIF).toUpperCase() !== "FALSE" && u.EMAIL; })
+      .map(function(u) { return mention(u.EMAIL); })
+      .join(" ");
+  } catch (e) { console.error("chefsFlotteMention_ : " + e.message); return ""; }
+}
+
 /** Alerte Chat : livraison interne jour même → prévient le responsable des chauffeurs. */
 function notifierUrgence_(numCmdNav, nomClient, site, commercial, exps) {
   try {
-    const chefs = sheetToObjects(getSheet("UTILISATEURS"), COL_USR)
-      .filter(function(u) { return u.ROLE === "chef_flotte" && u.ACTIF !== false && String(u.ACTIF).toUpperCase() !== "FALSE" && u.EMAIL; })
-      .map(function(u) { return mention(u.EMAIL); });
+    const cm = chefsFlotteMention_();
+    const chefs = cm ? [cm] : [];
     sendChatMessage({
       text: "🚨 *LIVRAISON URGENTE — jour même* (flotte DMC)\n" +
             "N° Commande : " + (numCmdNav || "—") + (nomClient ? " · Client : " + nomClient : "") + " · Site : " + (site || "—") + "\n" +
@@ -1994,6 +2018,7 @@ function serializeExp(e) {
     urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
     attenteMotif: attenteMotifDe_(e), attenteLibelle: ATTENTE_MOTIFS[attenteMotifDe_(e)] || "",
     contactNom: e.CONTACT_NOM ? String(e.CONTACT_NOM) : "", contactTel: e.CONTACT_TEL ? String(e.CONTACT_TEL) : "",   // Sheets range un numéro tapé en nombre : toujours renvoyer du texte
+    commentaireLivraison: e.COMMENTAIRE_LIVRAISON ? String(e.COMMENTAIRE_LIVRAISON) : "",
     dateLivraisonPrevue: e.DATE_LIVRAISON_PREVUE || null,
     chauffeurFlotteId: e.CHAUFFEUR_FLOTTE_ID || null,
     confirmeNav: e.CONFIRME_NAV === true || e.CONFIRME_NAV === "TRUE" || e.CONFIRME_NAV === "VRAI",
@@ -3641,7 +3666,11 @@ function adminSupprimerLignes(params) {
   if (!Array.isArray(ids) || !ids.length) throw new Error("Aucune ligne sélectionnée");
   if (ids.length > ADMIN_LIMITE_SUPPRESSION) throw new Error("Maximum " + ADMIN_LIMITE_SUPPRESSION + " lignes par suppression.");
   ids = ids.map(String);
+  return adminSupprimerLignesCoeur_(admin, table, ids);
+}
 
+/** Cœur de la suppression avec corbeille (aussi utilisé par le nettoyage automatique des livraisons internes). */
+function adminSupprimerLignesCoeur_(admin, table, ids) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
   try {
@@ -3740,6 +3769,81 @@ function adminSupprimerLignes(params) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// ─── NETTOYAGE DES ANCIENNES LIVRAISONS INTERNES ─────────────────────────────
+//
+// Règle : une livraison interne dont la date prévue est antérieure à HIER et qui n'a jamais été soldée
+// (état « en attente » : ni livrée, ni partielle, ni non livrée, ni récupérée) est une demande qui traîne.
+// On les garde jusqu'à hier, au-delà elles partent dans la CORBEILLE (restaurable depuis « Données »).
+// Les livraisons en attente de programmation (transfert, procurage, feu vert) n'ont pas de date : elles ne sont pas touchées.
+
+function jourDakarDecale_(jours) {
+  return Utilities.formatDate(new Date(Date.now() + jours * 86400000), "Africa/Dakar", "yyyy-MM-dd");
+}
+
+/** Livraisons internes qui traînent : date prévue avant hier, jamais soldées. */
+function livraisonsInternesAnciennes_() {
+  const hier = jourDakarDecale_(-1);
+  const suivis = {};
+  sheetToObjects(getSheet("SUIVI_LIVRAISON_INTERNE"), COL_SUIVI_FLOTTE).forEach(function(x) { suivis[x.EXP_ID] = x; });
+  const cmds = {};
+  sheetToObjects(getSheet("COMMANDES"), COL_CMD).forEach(function(c) { cmds[c.ID] = c; });
+  const liste = sheetToObjects(getSheet("EXPEDITIONS"), COL_EXP).filter(function(e) {
+    if (e.MODE_LIVRAISON !== "interne" || e.ARCHIVED_AT) return false;
+    if (attenteMotifDe_(e)) return false;
+    const etat = (suivis[e.ID] && suivis[e.ID].ETAT) || "en_attente";
+    if (etat !== "en_attente") return false;
+    const date = toIsoDate_(e.DATE_LIVRAISON_PREVUE) || (e.T0 ? String(e.T0).slice(0, 10) : "");
+    return !!date && date < hier;
+  }).map(function(e) {
+    const c = cmds[e.CMD_ID] || {};
+    return { id: e.ID, numCmd: c.NUM_CMD_NAV || "", client: c.NOM_CLIENT || "", zone: e.ZONE || "",
+             datePrevue: toIsoDate_(e.DATE_LIVRAISON_PREVUE) || (e.T0 ? String(e.T0).slice(0, 10) : "") };
+  });
+  return { hier: hier, liste: liste };
+}
+
+function purgeInternesAutoActive_() {
+  const v = propsF_().getProperty("PURGE_INTERNES_AUTO");
+  return v !== "0";   // activée par défaut
+}
+
+/** Combien de livraisons internes seraient nettoyées, et si le nettoyage automatique est actif. */
+function nettoyageInternesEtat(params) {
+  assertAdmin(params.acteurEmail);
+  const r = livraisonsInternesAnciennes_();
+  return { ok: true, hier: r.hier, total: r.liste.length, exemples: r.liste.slice(0, 15), auto: purgeInternesAutoActive_() };
+}
+
+/** Met à la corbeille les livraisons internes qui traînent (confirmation « NETTOYER » exigée). */
+function nettoyerLivraisonsInternes(params) {
+  const admin = assertAdmin(params.acteurEmail);
+  if (String(params.confirmation || "") !== "NETTOYER") throw new Error('Confirmation manquante : tapez "NETTOYER".');
+  const r = livraisonsInternesAnciennes_();
+  if (!r.liste.length) return { ok: true, supprimees: 0, hier: r.hier };
+  const res = adminSupprimerLignesCoeur_(admin, "EXPEDITIONS", r.liste.map(function(x) { return x.id; }));
+  return { ok: true, supprimees: r.liste.length, hier: r.hier, lot: res.lot };
+}
+
+/** Active ou coupe le nettoyage automatique quotidien. */
+function setPurgeInternesAuto(params) {
+  assertAdmin(params.acteurEmail);
+  const actif = params.actif === true || String(params.actif) === "true";
+  propsF_().setProperty("PURGE_INTERNES_AUTO", actif ? "1" : "0");
+  return { ok: true, auto: actif };
+}
+
+/** Passage quotidien (nuit) : même règle, sans intervention. La corbeille permet de tout restaurer. */
+function purgeInternesQuotidienne_() {
+  if (!purgeInternesAutoActive_()) return { ok: true, auto: false };
+  const r = livraisonsInternesAnciennes_();
+  if (!r.liste.length) return { ok: true, supprimees: 0 };
+  const admins = sheetToObjects(getSheet("UTILISATEURS"), COL_USR).filter(function(u) { return u.ROLE === "admin" && u.ACTIF; });
+  const acteur = { EMAIL: "nettoyage-automatique", NOM: "Nettoyage automatique", ROLE: "admin" };
+  if (!admins.length) return { ok: true, supprimees: 0 };
+  adminSupprimerLignesCoeur_(acteur, "EXPEDITIONS", r.liste.map(function(x) { return x.id; }));
+  return { ok: true, supprimees: r.liste.length };
 }
 
 /** Corbeille regroupée par suppression (lot). */
@@ -4301,6 +4405,7 @@ function createReliquatExpedition(expOrigine, cmd, commandesRestantes, ts) {
     "",                            // ATTENTE_MOTIF : un reliquat est déjà programmé
     expOrigine.CONTACT_NOM || "",  // le contact du client suit le reliquat
     expOrigine.CONTACT_TEL || "",
+    expOrigine.COMMENTAIRE_LIVRAISON || "",   // la précision du commercial suit le reliquat
   ]);
 
   addEvenement(
@@ -4998,13 +5103,21 @@ function notifyT0(cmdId, numCmdNav, nomClient, site, commercialEmail, commercial
     const clientLine = nomClient ? `\nClient : ${nomClient}` : "";
     const vehicule = exp.chauffeur ? `\nChauffeur prévu : ${exp.chauffeur}${exp.plaque ? " · " + exp.plaque : ""}` : "";
     const attente = exp.attenteLibelle ? `\n⏳ Livraison interne non programmée : ${exp.attenteLibelle.toLowerCase()}` : "";
+    // Livraison interne (flotte DMC) : le responsable des chauffeurs est tagué à chaque nouvelle commande
+    // (sauf urgence : le message d'urgence qui suit le tague déjà). On rappelle le contact et la précision du commercial.
+    const interne = exp.modeLivraison === "interne";
+    const datePrevue = interne && exp.dateLivraisonPrevue && !exp.urgent ? `\n📅 Livraison prévue le ${exp.dateLivraisonPrevue}` : "";
+    const contactLigne = interne && (exp.contactTel || exp.contactNom) ? `\n📞 Contact : ${[exp.contactNom, exp.contactTel].filter(Boolean).join(" · ")}` : "";
+    const precision = interne && exp.commentaireLivraison ? `\n📝 ${exp.commentaireLivraison}` : "";
+    const chefsLigne = interne && !exp.urgent ? chefsFlotteMention_() : "";
 
     sendChatMessage({
       text: `${exp.urgent ? "🚨 *URGENT JOUR MÊME* · " : ""}🚀 *Instruction de préparation* — *${exp.numExpedition}*\n` +
             `N° Commande : ${numCmdNav || "—"} · Site : ${site || "—"}${clientLine}` +
-            `\nMagasin : *${exp.magasinLabel || exp.zone}*${vehicule}${attente}` +
+            `\nMagasin : *${exp.magasinLabel || exp.zone}*${vehicule}${attente}${datePrevue}${contactLigne}${precision}` +
             `\nCommercial : ${commercialNom || commercialEmail}` +
-            (responsableMention ? `\n📣 ${responsableMention}` : "")
+            (responsableMention ? `\n📣 ${responsableMention}` : "") +
+            (chefsLigne ? `\n🚚 ${chefsLigne} — livraison interne à attribuer.` : "")
     });
 
     // Email individuel au magasin
@@ -5979,6 +6092,7 @@ function getLivraisonsFlotte(params) {
       urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
       attenteMotif: attenteMotifDe_(e), attenteLibelle: ATTENTE_MOTIFS[attenteMotifDe_(e)] || "",   // non programmée : pas de date prévue
       contactNom: e.CONTACT_NOM ? String(e.CONTACT_NOM) : "", contactTel: e.CONTACT_TEL ? String(e.CONTACT_TEL) : "",   // contact donné par le commercial
+      commentaireLivraison: e.COMMENTAIRE_LIVRAISON ? String(e.COMMENTAIRE_LIVRAISON) : "",
       dateLivraisonPrevue: datePrevue,
       dateLivraisonReelle: dateReelle,
       conformite,                            // "ok" | "retard" | null (pas encore livré)
@@ -6101,7 +6215,7 @@ function assignChauffeurLivraison(params) {
   if (chauffeurId === undefined && valider === undefined && plaqueParam === undefined) {
     throw new Error("chauffeurId, plaque ou valider requis");
   }
-  // Une livraison en attente (transfert, procuration, feu vert) n'a pas de date : on la programme avant de l'attribuer
+  // Une livraison en attente (transfert, procurage, feu vert) n'a pas de date : on la programme avant de l'attribuer
   if (chauffeurId !== "" && attenteMotifExp_(expId)) {
     throw new Error("Cette livraison est en attente de programmation (" + ATTENTE_MOTIFS[attenteMotifExp_(expId)].toLowerCase() + ") : programmez-la d'abord à une date, puis attribuez le chauffeur.");
   }
@@ -6199,7 +6313,7 @@ function attenteMotifExp_(expId) {
 }
 
 /**
- * Programme une livraison interne qui était « en attente » (transfert, procuration, feu vert du client levé).
+ * Programme une livraison interne qui était « en attente » (transfert, procurage, feu vert du client levé).
  * Le commercial qui l'a saisie, le responsable des chauffeurs, le coordinateur et l'admin peuvent le faire.
  *   - params.date  : date choisie (AAAA-MM-JJ) ;
  *   - params.urgent : « jour même » ;
@@ -6834,6 +6948,7 @@ function chauffeurMissionVue_(e, cmd, suivi, mis, client) {
     contact: e.CONTACT_NOM ? String(e.CONTACT_NOM) : (client ? String(client.CONTACT || "") : ""),
     telephone: e.CONTACT_TEL ? String(e.CONTACT_TEL) : (client ? String(client.TELEPHONE || "") : ""),
     contactDonneParCommercial: !!e.CONTACT_TEL, commentaireClient: client ? String(client.COMMENTAIRE || "") : "",
+    commentaireLivraison: e.COMMENTAIRE_LIVRAISON ? String(e.COMMENTAIRE_LIVRAISON) : "",   // précision du commercial (ex. camion 12 m)
     demandeDecharge: !!(client && (client.DEMANDE_DECHARG === true || String(client.DEMANDE_DECHARG).toLowerCase() === "oui")),
     datePrevue: toIsoDate_(e.DATE_LIVRAISON_PREVUE), urgent: e.URGENT === true || String(e.URGENT).toUpperCase() === "TRUE",
     typeMouvement: (suivi && suivi.TYPE_MOUVEMENT) || "livraison", commentaire: (suivi && suivi.COMMENTAIRE) || "",
@@ -7902,6 +8017,7 @@ function sauvegardeQuotidienne_() {
   tous.sort(function(a, b) { return b.getName().localeCompare(a.getName()); });
   tous.slice(CONFIG.SAUVEGARDES_GARDER).forEach(function(f) { f.setTrashed(true); });
   try { journalPurger_(); } catch (e) { console.error("purge journal : " + e.message); }
+  try { purgeInternesQuotidienne_(); } catch (e) { console.error("nettoyage livraisons internes : " + e.message); }
   return { ok: true, copies: Math.min(tous.length, CONFIG.SAUVEGARDES_GARDER), dossier: dossier.getUrl() };
 }
 
@@ -9656,6 +9772,7 @@ const SESSION_HEURES = 3 * 24;        // comptes Google
 
 /** Vues de la flotte interne et actions serveur dont chacune a besoin. (Sécurité & sauvegardes : réservée à l'administrateur.) */
 const FLOTTE_VUES = {
+  "/flotte/attribuer": ["assignChauffeurLivraison", "getChauffeursFlotte", "getLivraisonsFlotte"],
   "/flotte/planning": ["assignChauffeurLivraison", "getChauffeursFlotte", "getLivraisonsFlotte", "programmerLivraison", "replanifierLivraison", "updateSuiviLivraison"],
   "/flotte/planifiees": ["getLivraisonsFlotte"],
   "/flotte/aujourdhui": ["assignChauffeurLivraison", "getChauffeursFlotte", "getLivraisonsFlotte", "programmerLivraison", "replanifierLivraison", "updateSuiviLivraison"],
@@ -9685,7 +9802,7 @@ const FLOTTE_VUES = {
   "/flotte/referentiels": ["addChauffeurFlotte", "addClientInterne", "addMotifFlotte", "clearFlotteDemo", "deleteChauffeurFlotte", "deleteClientInterne", "deleteMotifFlotte", "getChauffeursFlotte", "getClientsInterne", "getConfigGps", "getEtatModuleChauffeur", "getMotifsFlotte", "initialiserModuleChauffeur", "seedFlotteDemo", "updateChauffeurFlotte", "updateClientInterne", "updateMotifFlotte"],
 };
 const FLOTTE_VUES_SIMPLE_DEFAUT = ["/flotte/planning", "/flotte/planifiees"];
-const FLOTTE_VUES_SIMPLE_FIXES  = ["/flotte/planning"];   // le Kanban d'attribution ne peut pas être retiré
+const FLOTTE_VUES_SIMPLE_FIXES  = ["/flotte/attribuer", "/flotte/planning"];   // la vue mobile d'attribution et le Kanban ne peuvent pas être retirés
 const FLOTTE_ACTIONS_SIMPLE_BASE = ["getMonAccesFlotte"];
 
 function niveauFlotteDe_(u) {
@@ -9892,7 +10009,7 @@ const JOURNAL_ACTIONS = {
   appliquerPlanification: "Planification appliquée", creerRetour: "Retour créé", planifierRetour: "Retour planifié", majStatutRetour: "Retour clôturé ou annulé",
   majReclamation: "Réclamation traitée", annulerRdv: "Rendez-vous annulé", revoquerLienSuivi: "Lien de suivi révoqué",
   setParamsNotifications: "Réglages des messages clients", setParamsRapport: "Destinataires du rapport", setParamsPush: "Réglages des alertes téléphone",
-  adminSupprimerLignes: "Lignes supprimées (administration)", adminRestaurer: "Corbeille : restauration", adminViderCorbeille: "Corbeille vidée", adminRecalculerTempsService: "Temps de service recalculés",
+  adminSupprimerLignes: "Lignes supprimées (administration)", nettoyerLivraisonsInternes: "Anciennes livraisons internes mises à la corbeille", setPurgeInternesAuto: "Nettoyage automatique des livraisons internes (réglage)", adminRestaurer: "Corbeille : restauration", adminViderCorbeille: "Corbeille vidée", adminRecalculerTempsService: "Temps de service recalculés",
   importNavConfirmation: "Import de confirmations NAV", synchroniserIris: "Synchronisation IRIS (heures de départ)", initialiserModuleChauffeur: "Module chauffeur initialisé", creerSauvegarde: "Sauvegarde manuelle", restaurerSauvegarde: "Restauration d'une feuille",
   seedFlotteDemo: "Données de démonstration chargées", clearFlotteDemo: "Données de démonstration effacées", initSheets: "Feuilles initialisées",
 };
