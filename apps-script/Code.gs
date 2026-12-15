@@ -330,6 +330,7 @@ function handleRequest(e) {
       "adminListerDonnees":     () => adminListerDonnees(params),
       "adminSupprimerLignes":   () => adminSupprimerLignes(params),
       "nettoyageInternesEtat":  () => nettoyageInternesEtat(params),
+      "diagnosticTagsChat":     () => diagnosticTagsChat(params),
       "nettoyerLivraisonsInternes": () => nettoyerLivraisonsInternes(params),
       "setPurgeInternesAuto":   () => setPurgeInternesAuto(params),
       "adminListerCorbeille":   () => adminListerCorbeille(params),
@@ -3807,6 +3808,29 @@ function livraisonsInternesAnciennes_() {
 function purgeInternesAutoActive_() {
   const v = propsF_().getProperty("PURGE_INTERNES_AUTO");
   return v !== "0";   // activée par défaut
+}
+
+/** Diagnostic des tags Chat : pour chaque utilisateur actif concerné, l'identifiant Chat est-il trouvé (et par quelle voie) ? */
+function diagnosticTagsChat(params) {
+  assertAdmin(params.acteurEmail);
+  const props = propsF_();
+  const users = sheetToObjects(getSheet("UTILISATEURS"), COL_USR).filter(function(u) {
+    return u.EMAIL && u.ACTIF !== false && String(u.ACTIF).toUpperCase() !== "FALSE" && ["chef_flotte", "responsable", "chef_poste", "coordinateur", "admin"].indexOf(u.ROLE) !== -1;
+  });
+  let erreurAdmin = "";
+  const lignes = users.map(function(u) {
+    const email = String(u.EMAIL).trim().toLowerCase();
+    let voie = "";
+    if (u.CHAT_USER_ID) voie = "feuille";
+    else if (props.getProperty("chat_uid_" + email)) voie = "cache";
+    else {
+      const uid = getUserId(email);
+      voie = uid ? "annuaire" : "introuvable";
+    }
+    return { email: email, role: u.ROLE, trouve: voie !== "introuvable", voie: voie };
+  });
+  try { AdminDirectory.Users.get(String(params.acteurEmail).toLowerCase()); } catch (e) { erreurAdmin = String(e.message || e).slice(0, 200); }
+  return { ok: true, total: lignes.length, introuvables: lignes.filter(function(x) { return !x.trouve; }).length, erreurAnnuaire: erreurAdmin, lignes: lignes };
 }
 
 /** Combien de livraisons internes seraient nettoyées, et si le nettoyage automatique est actif. */
