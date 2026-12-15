@@ -518,7 +518,7 @@ let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
 const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
   "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
   "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID",
-  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
+  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO", "CHAT_ID_ECARTS"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
 
 /** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
 const TYPES_MAGASIN = [
@@ -1130,6 +1130,8 @@ function googleLogin(params) {
     return { error: "Votre compte " + email + " n'est pas autorisé. Contactez l'administrateur." };
   }
 
+  memoriserIdChat_(sh, user, tokenInfo.sub);
+
   const acces = accesFlotteDe_(user);
   return {
     id: user.ID, email: user.EMAIL, nom: user.NOM,
@@ -1141,6 +1143,33 @@ function googleLogin(params) {
 
 // Rôles autorisés à se connecter par code PIN (pas de compte Google) — cloisonnés par SITE.
 const ROLES_PIN = ["chef_poste", "agent_showroom", "chauffeur"];
+
+/**
+ * L'identifiant du compte Google (« sub » du jeton) est aussi l'identifiant utilisé par Google Chat pour les tags.
+ * À la première connexion Google d'une personne, on le range dans la colonne ChatUserId de UTILISATEURS (si elle est vide),
+ * ce qui évite d'avoir à le chercher dans la console d'administration Google.
+ * Si une valeur différente existe déjà, on ne l'écrase pas : on note l'écart (propriété CHAT_ID_ECARTS) pour vérification.
+ */
+function memoriserIdChat_(sh, user, sub) {
+  try {
+    const id = String(sub || "").trim();
+    if (!/^\d{15,25}$/.test(id)) return;
+    const actuel = String(user.CHAT_USER_ID || "").trim();
+    if (actuel === id) return;
+    if (actuel) {
+      const props = propsF_();
+      const ecarts = JSON.parse(props.getProperty("CHAT_ID_ECARTS") || "{}");
+      ecarts[String(user.EMAIL).toLowerCase()] = { feuille: actuel, google: id };
+      props.setProperty("CHAT_ID_ECARTS", JSON.stringify(ecarts));
+      return;
+    }
+    const row = findRow(sh, COL_USR.ID, user.ID);
+    if (row < 1) return;
+    const cell = sh.getRange(row, COL_USR.CHAT_USER_ID);
+    cell.setNumberFormat("@");
+    cell.setValue(id);
+  } catch (e) { console.error("memoriserIdChat_ : " + e.message); }
+}
 
 function pinLogin(params) {
   const site = (params.site || "").trim();
@@ -3830,7 +3859,7 @@ function diagnosticTagsChat(params) {
     return { email: email, role: u.ROLE, trouve: voie !== "introuvable", voie: voie };
   });
   try { AdminDirectory.Users.get(String(params.acteurEmail).toLowerCase()); } catch (e) { erreurAdmin = String(e.message || e).slice(0, 200); }
-  return { ok: true, total: lignes.length, introuvables: lignes.filter(function(x) { return !x.trouve; }).length, erreurAnnuaire: erreurAdmin, lignes: lignes };
+  return { ok: true, ecarts: JSON.parse(props.getProperty("CHAT_ID_ECARTS") || "{}"), total: lignes.length, introuvables: lignes.filter(function(x) { return !x.trouve; }).length, erreurAnnuaire: erreurAdmin, lignes: lignes };
 }
 
 /** Combien de livraisons internes seraient nettoyées, et si le nettoyage automatique est actif. */
