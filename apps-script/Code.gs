@@ -331,6 +331,7 @@ function handleRequest(e) {
       "adminSupprimerLignes":   () => adminSupprimerLignes(params),
       "nettoyageInternesEtat":  () => nettoyageInternesEtat(params),
       "diagnosticTagsChat":     () => diagnosticTagsChat(params),
+      "testerChatFiliale":      () => testerChatFiliale(params),
       "nettoyerLivraisonsInternes": () => nettoyerLivraisonsInternes(params),
       "setPurgeInternesAuto":   () => setPurgeInternesAuto(params),
       "adminListerCorbeille":   () => adminListerCorbeille(params),
@@ -518,7 +519,7 @@ let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
 const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
   "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
   "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID",
-  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO", "CHAT_ID_ECARTS"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
+  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO", "CHAT_ID_ECARTS", "CHAT_DERNIER_ECHEC"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
 
 /** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
 const TYPES_MAGASIN = [
@@ -5137,16 +5138,39 @@ function precacheAllUserIds() {
 
 function sendChatMessage(payload) {
   try {
-    if (!webhookChat_()) return;
-    UrlFetchApp.fetch(webhookChat_(), {
+    const url = webhookChat_();
+    if (!url) { noterEchecChat_("aucun lien de groupe (webhook) défini pour cette filiale"); return; }
+    const rep = UrlFetchApp.fetch(url, {
       method: "post",
       contentType: "application/json",
       payload: JSON.stringify(payload),
       muteHttpExceptions: true,
     });
+    const code = rep.getResponseCode();
+    if (code >= 300) noterEchecChat_("HTTP " + code + " : " + String(rep.getContentText()).replace(/key=[^&\s"]+|token=[^&\s"]+/g, "").slice(0, 200));
   } catch(e) {
+    noterEchecChat_(String(e && e.message || e).slice(0, 200));
     console.error("Chat webhook error:", e);
   }
+}
+
+/** Garde la trace du dernier échec d'envoi au groupe Chat (par filiale), pour le diagnostic. */
+function noterEchecChat_(raison) {
+  try { propsF_().setProperty("CHAT_DERNIER_ECHEC", new Date().toISOString() + " — " + raison); } catch (e) {}
+}
+
+/** Envoie un message de test au groupe Chat de la filiale courante et rapporte la réponse de Google. Admin. */
+function testerChatFiliale(params) {
+  assertAdmin(params.acteurEmail);
+  const url = webhookChat_();
+  if (!url) return { ok: false, raison: "Aucun lien de groupe (webhook) défini pour cette filiale." };
+  const rep = UrlFetchApp.fetch(url, {
+    method: "post", contentType: "application/json", muteHttpExceptions: true,
+    payload: JSON.stringify({ text: "✅ Test de notification — " + (filialeCourante_().nom || "") + ". Si vous lisez ce message, le groupe est bien relié à la plateforme." }),
+  });
+  const code = rep.getResponseCode();
+  return { ok: code < 300, code: code, reponse: String(rep.getContentText()).replace(/key=[^&\s"]+|token=[^&\s"]+/g, "").slice(0, 300),
+           dernierEchec: propsF_().getProperty("CHAT_DERNIER_ECHEC") || "" };
 }
 
 function notifyT0(cmdId, numCmdNav, nomClient, site, commercialEmail, commercialNom, expeditions) {
