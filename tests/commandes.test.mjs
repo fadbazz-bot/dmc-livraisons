@@ -432,3 +432,62 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   ctx.Utilities.formatDate = sauveFormat;
   console.log("✓ nettoyage des anciennes livraisons internes et étiquetage du responsable : OK");
 }
+
+// 9. Archives des photos : écriture rapide en archive, résolution à la lecture, migration vérifiée
+{
+  const faux = (entete) => { const lignes = [entete]; return { lignes,
+    getLastRow: () => lignes.length, appendRow: (r) => { lignes.push(r.slice()); },
+    getRange: (l, c, nl = 1, nc = 1) => ({
+      getValues: () => { const o = []; for (let i = 0; i < nl; i++) { const r = []; for (let j = 0; j < nc; j++) r.push((lignes[l - 1 + i] || [])[c - 1 + j] ?? ""); o.push(r); } return o; },
+      getValue: () => (lignes[l - 1] || [])[c - 1] ?? "",
+      setValue: (v) => { lignes[l - 1][c - 1] = v; },
+      setValues: (vv) => { vv.forEach((r, i) => { lignes[l - 1 + i] = lignes[l - 1 + i] || []; r.forEach((v, j) => { lignes[l - 1 + i][c - 1 + j] = v; }); }); },
+    }), getSheets() { return [this]; }, setName() {} }; };
+  const medias = faux(["ID", "ExpId", "Type", "DataUrl", "ActeurEmail", "Timestamp"]);
+  const archive = faux([]); archive.lignes.length = 0;   // vide : l'archive est créée à la première photo
+  const props = {};
+  ctx.__medias = medias; ctx.__archive = archive; ctx.__props = props;
+  ctx.__sheetToObjects = null;
+  run(`
+    getSheet = function(nom) { return nom === "MEDIAS" ? __medias : { getLastRow: function() { return 1; } }; };
+    propsF_ = function() { return { getProperty: function(k) { return __props[k] || null; }, setProperty: function(k, v) { __props[k] = v; } }; };
+    SpreadsheetApp = { flush: function() {}, openById: function() { return __archive; }, create: function() { return { getSheets: function() { return [__archive]; }, getId: function() { return "ARCH1"; } }; } };
+    DriveApp = { getFileById: function() { throw new Error("pas de Drive en test"); } };
+    LockService = { getScriptLock: function() { return { waitLock: function() {}, releaseLock: function() {} }; } };
+    sheetToObjects = function(sh, col) {
+      return sh.lignes.slice(1).map(function(r) { return { ID: r[0], EXP_ID: r[1], TYPE: r[2], DATA_URL: r[3], ACTEUR_EMAIL: r[4], TIMESTAMP: r[5] }; });
+    };
+    assertAdmin = function() { return { EMAIL: "a@b" }; };
+  `);
+  const grosse = "data:image/jpeg;base64," + "A".repeat(5000);
+  // Écriture : l'image part en archive, MEDIAS garde un marqueur
+  const idNouveau = run(`addMediaInternal("EXP1", "plaque", ${JSON.stringify(grosse)}, "g@dmc", "ts")`);
+  assert.equal(archive.lignes.length, 2, "en-tête + l'image dans l'archive");
+  assert.equal(archive.lignes[1].slice(1).map((m) => m.slice(1)).join(""), grosse);
+  assert.ok(archive.lignes[1].slice(1).every((m) => m.length <= 45000), "aucune cellule au-delà de la limite");
+  assert.equal(medias.lignes[1][3], "@arch:ARCH1", "MEDIAS ne garde que le marqueur");
+  // Petite image : reste en place (pas d'aller-retour inutile)
+  run(`addMediaInternal("EXP1", "constat", "data:x", "g@dmc", "ts")`);
+  assert.equal(medias.lignes[2][3], "data:x");
+  // Lecture : l'image réelle revient, quel que soit le stockage
+  const lus = J(run(`getMedias({ expId: "EXP1" })`));
+  assert.equal(lus.find((m) => m.type === "plaque").dataUrl, grosse);
+  assert.equal(lus.find((m) => m.type === "constat").dataUrl, "data:x");
+  // Migration : une ancienne ligne volumineuse passe en archive après contrôle, sans rien perdre
+  medias.lignes.push(["OLD1", "EXP2", "permis", "data:old" + "B".repeat(6000), "g@dmc", "ts"]);
+  const rapport = J(run(`migrerMedias({ acteurEmail: "a@b", secondes: 20 })`));
+  assert.equal(rapport.ok, true); assert.equal(rapport.migrees, 1); assert.equal(rapport.termine, true);
+  assert.equal(medias.lignes[3][3], "@arch:ARCH1");
+  assert.equal(J(run(`getMedias({ expId: "EXP2" })`))[0].dataUrl, "data:old" + "B".repeat(6000));
+  // Relancer ne refait rien
+  assert.equal(J(run(`migrerMedias({ acteurEmail: "a@b", secondes: 20 })`)).migrees, 0);
+  // Grande image (> limite de cellule) : découpée en morceaux et recollée à l'identique
+  const enorme = "data:image/jpeg;base64," + "+=-".repeat(43400);
+  run(`addMediaInternal("EXP4", "vehicule_charge", ${JSON.stringify(enorme)}, "g@dmc", "ts")`);
+  assert.equal(J(run(`getMedias({ expId: "EXP4" })`))[0].dataUrl, enorme, "image de 130 000 caractères restituée à l'identique");
+  // Si l'archive est inutilisable, la photo est quand même enregistrée (le terrain ne bloque jamais)
+  run(`archiveMediasActive_ = function() { throw new Error("archive HS"); }`);
+  run(`addMediaInternal("EXP3", "plaque", ${JSON.stringify(grosse)}, "g@dmc", "ts")`);
+  assert.equal(medias.lignes[medias.lignes.length - 1][3], grosse, "repli sur l'ancien stockage");
+  console.log("✓ archives des photos : écriture, lecture, migration vérifiée, repli : OK");
+}

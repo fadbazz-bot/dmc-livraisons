@@ -331,6 +331,11 @@ function handleRequest(e) {
       "adminSupprimerLignes":   () => adminSupprimerLignes(params),
       "nettoyageInternesEtat":  () => nettoyageInternesEtat(params),
       "diagnosticTagsChat":     () => diagnosticTagsChat(params),
+      "migrerMedias":           () => migrerMedias(params),
+      "testEcritureClasseur":   () => testEcritureClasseur(params),
+      "basculerClasseur":       () => basculerClasseur(params),
+      "verifierBascule":        () => verifierBascule(params),
+      "appliquerBascule":       () => appliquerBascule(params),
       "testerChatFiliale":      () => testerChatFiliale(params),
       "nettoyerLivraisonsInternes": () => nettoyerLivraisonsInternes(params),
       "setPurgeInternesAuto":   () => setPurgeInternesAuto(params),
@@ -519,7 +524,7 @@ let FILIALE_REG_ = null;   // registre lu une seule fois par exécution
 const PROPS_PAR_FILIALE_ = ["RAPPORT_DEST", "PUSH_TOPIC", "PUSH_TYPES", "PUSH_SERVEUR", "PUSH_CONTENU", "PUSH_ACTIF",
   "NOTIF_WEBHOOK_URL", "NOTIF_TWILIO_TOKEN", "NOTIF_TWILIO_SID", "NOTIF_MODELES", "NOTIF_EXPEDITEUR", "NOTIF_CANAL", "NOTIF_AUTO",
   "FLOTTE_VUES_SIMPLE", "DRIVE_ROOT_ID", "DEPOT_LAT", "DEPOT_LON", "TRACES_SS_ID",
-  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO", "CHAT_ID_ECARTS", "CHAT_DERNIER_ECHEC"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
+  "GPS_KEY", "CONTACT_TEL_TEXTE", "PURGE_INTERNES_AUTO", "CHAT_ID_ECARTS", "CHAT_DERNIER_ECHEC", "MEDIAS_ARCHIVES", "MEDIAS_MIGR_CURSEUR"];   // chaque filiale a sa propre clé GPS (et peut donc avoir son propre prestataire de suivi)
 
 /** Types de magasin proposés (le nom d'un magasin contient toujours son type et son site). */
 const TYPES_MAGASIN = [
@@ -551,7 +556,7 @@ function filialesRegistre_() {
   if (FILIALE_REG_) return FILIALE_REG_;
   const brutes = filialesBrutes_();
   const surcharge = brutes.filter(function(f) { return f && f.id === FILIALE_PRINCIPALE; })[0] || {};
-  const principale = { id: FILIALE_PRINCIPALE, nom: surcharge.nom || "DMC Sénégal", ssId: CONFIG.SPREADSHEET_ID,
+  const principale = { id: FILIALE_PRINCIPALE, nom: surcharge.nom || "DMC Sénégal", ssId: PropertiesService.getScriptProperties().getProperty("SS_ID_PRINCIPAL") || CONFIG.SPREADSHEET_ID,
     webhook: surcharge.webhook || CONFIG.CHAT_WEBHOOK, emailAdmin: surcharge.emailAdmin || CONFIG.EMAIL_ADMIN, actif: true, principale: true };
   FILIALE_REG_ = [principale].concat(brutes.filter(function(f) { return f && f.id && f.id !== FILIALE_PRINCIPALE && f.ssId; }));
   return FILIALE_REG_;
@@ -2245,8 +2250,289 @@ function addMedia(params) {
 function addMediaInternal(expId, type, dataUrl, acteurEmail, timestamp) {
   const sh = getSheet("MEDIAS");
   const id = genId();
-  sh.appendRow([id, expId, type, dataUrl, acteurEmail || "", timestamp]);
+  // Les images lourdes vont dans un classeur d'archives (le classeur principal restait trop volumineux) ;
+  // MEDIAS ne garde alors la ligne d'index avec un marqueur. En cas de souci, repli sur l'ancien stockage : jamais de blocage terrain.
+  let cellule = dataUrl;
+  if (String(dataUrl).length > MEDIAS_SEUIL_ARCHIVE) {
+    try {
+      const a = archiveMediasActive_();
+      a.sh.appendRow(ligneArchiveMedia_(id, dataUrl));
+      cellule = MEDIAS_MARQUEUR + a.id;
+    } catch (e) { console.error("Archive photo indisponible, repli sur MEDIAS : " + e.message); }
+  }
+  sh.appendRow([id, expId, type, cellule, acteurEmail || "", timestamp]);
   return id;
+}
+
+// ─── ARCHIVES DES PHOTOS (classeurs annexes) ─────────────────────────────────
+const MEDIAS_MARQUEUR = "@arch:";
+const MEDIAS_SEUIL_ARCHIVE = 2000;      // au-delà (caractères), l'image part en archive
+const MEDIAS_MORCEAU = 45000;           // Google Sheets refuse plus de 50 000 caractères par cellule : l'image est coupée en morceaux
+const MEDIAS_MORCEAUX_MAX = 24;
+const MEDIAS_ARCHIVE_LIGNES_MAX = 250;  // ≈ 25 à 30 Mo par classeur d'archive
+
+/** Une ligne d'archive : [ID, morceau 1, morceau 2, …]. */
+function ligneArchiveMedia_(id, dataUrl) {
+  const d = String(dataUrl), morceaux = [];
+  // Chaque morceau commence par "~" : sans cela un morceau débutant par "+", "-" ou "=" serait pris pour une formule (#ERROR!)
+  for (let i = 0; i < d.length; i += MEDIAS_MORCEAU - 1) morceaux.push("~" + d.slice(i, i + MEDIAS_MORCEAU - 1));
+  if (morceaux.length > MEDIAS_MORCEAUX_MAX) throw new Error("image trop volumineuse pour l'archive");
+  return [String(id)].concat(morceaux);
+}
+
+function archivesMedias_() {
+  try { return JSON.parse(propsF_().getProperty("MEDIAS_ARCHIVES") || "[]"); } catch (e) { return []; }
+}
+
+/** Archive en cours (créée à la volée, une nouvelle quand elle est pleine). Renvoie { id, sh }. */
+function archiveMediasActive_() {
+  let liste = archivesMedias_();
+  if (liste.length) {
+    const sh = SpreadsheetApp.openById(liste[liste.length - 1]).getSheets()[0];
+    if (sh.getLastRow() < MEDIAS_ARCHIVE_LIGNES_MAX) return { id: liste[liste.length - 1], sh: sh };
+  }
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    liste = archivesMedias_();   // quelqu'un a pu la créer entre-temps
+    if (liste.length) {
+      const sh = SpreadsheetApp.openById(liste[liste.length - 1]).getSheets()[0];
+      if (sh.getLastRow() < MEDIAS_ARCHIVE_LIGNES_MAX) return { id: liste[liste.length - 1], sh: sh };
+    }
+    const nom = "DMC Livraisons — photos " + (liste.length + 1) + (estPrincipale_() ? "" : " — " + (filialeCourante_().nom || ""));
+    const ss = SpreadsheetApp.create(nom);
+    const sh = ss.getSheets()[0];
+    sh.setName("PHOTOS");
+    sh.appendRow(["ID", "DataUrl"]);
+    try { DriveApp.getFileById(ss.getId()).moveTo(DriveApp.getFileById(ssId_()).getParents().next()); } catch (e) {}
+    liste.push(ss.getId());
+    propsF_().setProperty("MEDIAS_ARCHIVES", JSON.stringify(liste));
+    return { id: ss.getId(), sh: sh };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Remplace, dans la liste, les marqueurs « @arch:… » par l'image réelle (un classeur d'archive ouvert une seule fois). */
+function joindreMorceaux_(cellules) {
+  return cellules.map(function(c) { const t = String(c); return t.charAt(0) === "~" ? t.slice(1) : t; }).join("");
+}
+function resoudreMediasArchives_(medias) {
+  const parArchive = {};
+  medias.forEach(function(m) {
+    const d = String(m.dataUrl || "");
+    if (d.indexOf(MEDIAS_MARQUEUR) === 0) (parArchive[d.slice(MEDIAS_MARQUEUR.length)] = parArchive[d.slice(MEDIAS_MARQUEUR.length)] || []).push(m);
+  });
+  Object.keys(parArchive).forEach(function(aid) {
+    let ids = [], sh = null;
+    try {
+      sh = SpreadsheetApp.openById(aid).getSheets()[0];
+      const n = sh.getLastRow();
+      ids = n > 1 ? sh.getRange(2, 1, n - 1, 1).getValues() : [];
+    } catch (e) { console.error("Archive illisible " + aid + " : " + e.message); }
+    parArchive[aid].forEach(function(m) {
+      m.dataUrl = "";
+      for (let i = 0; i < ids.length; i++) {
+        if (String(ids[i][0]) === String(m.id)) { m.dataUrl = joindreMorceaux_(sh.getRange(i + 2, 2, 1, MEDIAS_MORCEAUX_MAX).getValues()[0]); break; }
+      }
+    });
+  });
+}
+
+/**
+ * Déplace par lots les anciennes images de MEDIAS vers les archives (admin). Pour chaque image : copie, relecture de contrôle,
+ * puis seulement remplacement de la cellule par le marqueur. Rien n'est supprimé avant vérification. Reprend où elle s'était arrêtée.
+ */
+function migrerMedias(params) {
+  assertAdmin(params.acteurEmail);
+  try { return migrerMediasCoeur_(params); }
+  catch (e) { return { ok: false, erreur: "[" + (migrerMediasEtape_ || "?") + "] " + String(e.message || e).slice(0, 200) }; }
+}
+let migrerMediasEtape_ = "";
+function migrerMediasCoeur_(params) {
+  const debut = Date.now();
+  const budget = Math.min(Math.max(Number(params.secondes) || 150, 20), 240) * 1000;
+  migrerMediasEtape_ = "ouverture";
+  const props = propsF_();
+  const sh = getSheet("MEDIAS");
+  const total = sh.getLastRow();
+  let ligne = Math.max(2, Number(props.getProperty("MEDIAS_MIGR_CURSEUR")) || 2);
+  let migrees = 0, caracteres = 0, erreur = "";
+  const illisibles = [];
+  const FEN = 6;
+  while (ligne <= total && Date.now() - debut < budget && !erreur) {
+    const n = Math.min(FEN, total - ligne + 1);
+    migrerMediasEtape_ = "lecture lot " + ligne;
+    let vals;
+    try { vals = sh.getRange(ligne, 1, n, 6).getValues(); }
+    catch (e1) {   // lot trop lourd à lire d'un coup : ligne par ligne, une ligne illisible est notée et laissée telle quelle
+      vals = [];
+      for (let k = 0; k < n; k++) {
+        try { vals.push(sh.getRange(ligne + k, 1, 1, 6).getValues()[0]); }
+        catch (e2) { vals.push(["", "", "", "", "", ""]); illisibles.push(ligne + k + " : " + String(e2.message || e2).slice(0, 80)); }
+      }
+    }
+    const aMigrer = [];
+    vals.forEach(function(r, i) { const d = String(r[3] || ""); if (d.length > MEDIAS_SEUIL_ARCHIVE && d.indexOf(MEDIAS_MARQUEUR) !== 0) aMigrer.push(i); });
+    if (aMigrer.length) {
+      try {
+        migrerMediasEtape_ = "archive";
+        const a = archiveMediasActive_();
+        migrerMediasEtape_ = "copie";
+        const debutA = a.sh.getLastRow() + 1;
+        const copie = aMigrer.map(function(i) { return [String(vals[i][0]), String(vals[i][3])]; });
+        copie.forEach(function(c) { a.sh.appendRow(ligneArchiveMedia_(c[0], c[1])); });
+        SpreadsheetApp.flush();
+        const rel = a.sh.getRange(debutA, 1, copie.length, 1 + MEDIAS_MORCEAUX_MAX).getValues();
+        const detail = [];
+        rel.forEach(function(r, k) {
+          const lu = joindreMorceaux_(r.slice(1)).length;
+          if (String(r[0]) !== copie[k][0] || lu !== copie[k][1].length) detail.push("k" + k + " cellules " + r.slice(1).map(function(c) { return String(c).length + ":" + String(c).slice(0, 8); }).join(",") + " id " + (String(r[0]) === copie[k][0] ? "ok" : "≠") + " attendu " + copie[k][1].length + " lu " + lu + " debutA " + debutA + " derniere " + a.sh.getLastRow());
+        });
+        migrerMediasEtape_ = "marqueur";
+        if (detail.length) throw new Error("contrôle de la copie échoué ligne " + ligne + " : " + detail.join(" | "));
+        const idsMaintenant = sh.getRange(ligne, 1, n, 1).getValues();   // aucune ligne n'a bougé entre-temps
+        aMigrer.forEach(function(i, k) {
+          if (String(idsMaintenant[i][0]) === String(vals[i][0])) {
+            sh.getRange(ligne + i, COL_MED.DATA_URL).setValue(MEDIAS_MARQUEUR + a.id);
+            migrees++; caracteres += copie[k][1].length;
+          }
+        });
+        migrerMediasEtape_ = "enregistrement des marqueurs";
+        SpreadsheetApp.flush();   // si le classeur principal refuse l'écriture, on le saura ici et non en silence
+      } catch (e) { erreur = "[" + migrerMediasEtape_ + "] " + String(e.message || e).slice(0, 300); migrees = 0; caracteres = 0; break; }
+    }
+    ligne += n;
+  }
+  migrerMediasEtape_ = "curseur";
+  props.setProperty("MEDIAS_MIGR_CURSEUR", String(ligne));
+  return { ok: !erreur, erreur: erreur, illisibles: illisibles.slice(0, 10), migrees: migrees, megaCaracteres: Math.round(caracteres / 1e5) / 10,
+           prochaineLigne: ligne, totalLignes: total, termine: ligne > total, archives: archivesMedias_().length, secondes: Math.round((Date.now() - debut) / 1000) };
+}
+
+
+/* ───────── Bascule vers un nouveau classeur principal ─────────
+ * Quand le classeur atteint la taille maximale de Google Sheets, plus aucune écriture n'y est acceptée (même pour supprimer).
+ * On copie donc tout vers un nouveau classeur, les photos étant rangées à part (archives) ; l'ancien reste intact comme sauvegarde.
+ * Étapes reprenables : basculerClasseur (copie) → verifierBascule (comparaison) → appliquerBascule (change l'identifiant utilisé). */
+function basculerClasseur(params) {
+  assertAdmin(params.acteurEmail);
+  if (!estPrincipale_()) throw new Error("Réservé au classeur principal");
+  const debut = Date.now();
+  const budget = Math.min(Math.max(Number(params.secondes) || 150, 20), 240) * 1000;
+  const props = PropertiesService.getScriptProperties();
+  let etat = null;
+  try { etat = JSON.parse(props.getProperty("BASCULE_ETAT") || "null"); } catch (e) { etat = null; }
+  let etape = "init";
+  try {
+    if (!etat) {
+      const ancienId = ssId_();
+      const nouveau = SpreadsheetApp.create("DMC Livraisons — classeur principal (nouveau)");
+      try { DriveApp.getFileById(nouveau.getId()).moveTo(DriveApp.getFileById(ancienId).getParents().next()); } catch (e) {}
+      etat = { ancien: ancienId, nouveau: nouveau.getId(), idx: 0, medias: 2, orphelines: archivesMedias_() };
+      props.setProperty("MEDIAS_ARCHIVES", "[]");   // archives neuves : les lignes laissées par les essais précédents ne sont pas réutilisées
+      props.setProperty("BASCULE_ETAT", JSON.stringify(etat));
+    }
+    const src = SpreadsheetApp.openById(etat.ancien), dst = SpreadsheetApp.openById(etat.nouveau);
+    const feuilles = src.getSheets();
+    while (etat.idx < feuilles.length && Date.now() - debut < budget) {
+      const f = feuilles[etat.idx], nom = f.getName();
+      etape = "onglet " + nom;
+      if (nom === "MEDIAS") {
+        if (!copierMediasVersNouveau_(f, dst, etat, props, debut, budget)) break;
+      } else if (!dst.getSheetByName(nom)) {
+        const reste = dst.getSheetByName("Copie de " + nom);
+        if (reste) dst.deleteSheet(reste);
+        const c = f.copyTo(dst); c.setName(nom);
+        try { if (f.isSheetHidden()) c.hideSheet(); } catch (e) {}
+      }
+      etat.idx++;
+      props.setProperty("BASCULE_ETAT", JSON.stringify(etat));
+    }
+    if (params.completer) {   // recopie d'un onglet qui aurait été omis
+      feuilles.forEach(function(f) { if (!dst.getSheetByName(f.getName())) { const c = f.copyTo(dst); c.setName(f.getName()); } });
+    }
+    const termine = etat.idx >= feuilles.length;
+    if (termine) { const vide = dst.getSheetByName("Feuille 1") || dst.getSheetByName("Sheet1"); if (vide && dst.getSheets().length > 1 && vide.getLastRow() === 0 && !src.getSheetByName(vide.getName())) { try { dst.deleteSheet(vide); } catch (e) {} } }
+    return { ok: true, onglets: etat.idx, totalOnglets: feuilles.length, mediasProchaineLigne: etat.medias, termine: termine, nouveauId: etat.nouveau, secondes: Math.round((Date.now() - debut) / 1000) };
+  } catch (e) {
+    return { ok: false, erreur: "[" + etape + "] " + String(e.message || e).slice(0, 300), etat: etat, secondes: Math.round((Date.now() - debut) / 1000) };
+  }
+}
+/** Recopie MEDIAS : les images volumineuses partent en archive (copie relue et vérifiée), le nouvel onglet ne garde que les marqueurs. */
+function copierMediasVersNouveau_(src, dst, etat, props, debut, budget) {
+  const nbCol = src.getLastColumn(), total = src.getLastRow();
+  let d = dst.getSheetByName("MEDIAS");
+  if (!d) {
+    d = dst.insertSheet("MEDIAS");
+    d.getRange(1, 1, 1, nbCol).setValues(src.getRange(1, 1, 1, nbCol).getValues()).setFontWeight("bold");
+    d.setFrozenRows(1);
+    etat.medias = 2;
+  }
+  while (etat.medias <= total && Date.now() - debut < budget) {
+    const n = Math.min(6, total - etat.medias + 1);
+    let lot;
+    try { lot = src.getRange(etat.medias, 1, n, nbCol).getValues(); }
+    catch (e1) { lot = []; for (let k = 0; k < n; k++) lot.push(src.getRange(etat.medias + k, 1, 1, nbCol).getValues()[0]); }
+    const sortie = lot.map(function(r) { return r.slice(); });
+    const gros = [];
+    lot.forEach(function(r, i) { const x = String(r[3] || ""); if (x.length > MEDIAS_SEUIL_ARCHIVE && x.indexOf(MEDIAS_MARQUEUR) !== 0) gros.push(i); });
+    if (gros.length) {
+      const a = archiveMediasActive_();
+      const debutA = a.sh.getLastRow() + 1;
+      gros.forEach(function(i) { a.sh.appendRow(ligneArchiveMedia_(String(lot[i][0]), String(lot[i][3]))); });
+      SpreadsheetApp.flush();
+      const rel = a.sh.getRange(debutA, 1, gros.length, 1 + MEDIAS_MORCEAUX_MAX).getValues();
+      gros.forEach(function(i, k) {
+        if (String(rel[k][0]) !== String(lot[i][0]) || joindreMorceaux_(rel[k].slice(1)).length !== String(lot[i][3]).length)
+          throw new Error("contrôle de la copie échoué (ligne " + (etat.medias + i) + ")");
+        sortie[i][3] = MEDIAS_MARQUEUR + a.id;
+      });
+    }
+    d.getRange(etat.medias, 1, n, nbCol).setValues(sortie);
+    etat.medias += n;
+    props.setProperty("BASCULE_ETAT", JSON.stringify(etat));
+  }
+  return etat.medias > total;
+}
+/** Ajoute une ligne au journal pour prouver que le classeur accepte les écritures, puis la relit. */
+function testEcritureClasseur(params) {
+  assertAdmin(params.acteurEmail);
+  const sh = journalSheet_();
+  const avant = sh.getLastRow();
+  sh.appendRow([new Date().toISOString(), params.acteurEmail, "", "admin", "bascule_classeur", "Contrôle d'écriture après bascule vers le nouveau classeur", "", ssId_()]);
+  SpreadsheetApp.flush();
+  return { ok: sh.getLastRow() === avant + 1, classeur: ssId_(), lignes: sh.getLastRow() };
+}
+/** Compare l'ancien et le nouveau classeur, onglet par onglet (lignes, colonnes) sans rien modifier. */
+function verifierBascule(params) {
+  assertAdmin(params.acteurEmail);
+  let etat = null;
+  try { etat = JSON.parse(PropertiesService.getScriptProperties().getProperty("BASCULE_ETAT") || "null"); } catch (e) {}
+  if (!etat) return { ok: false, erreur: "Aucune bascule en cours" };
+  const src = SpreadsheetApp.openById(etat.ancien), dst = SpreadsheetApp.openById(etat.nouveau);
+  const ecarts = [];
+  src.getSheets().forEach(function(f) {
+    const g = dst.getSheetByName(f.getName());
+    if (!g) { ecarts.push(f.getName() + " : absent"); return; }
+    if (f.getLastRow() !== g.getLastRow() || f.getLastColumn() !== g.getLastColumn())
+      ecarts.push(f.getName() + " : " + f.getLastRow() + "x" + f.getLastColumn() + " → " + g.getLastRow() + "x" + g.getLastColumn());
+  });
+  const m = dst.getSheetByName("MEDIAS");
+  let marqueurs = 0, grosRestants = 0;
+  if (m && m.getLastRow() > 1) m.getRange(2, 4, m.getLastRow() - 1, 1).getValues().forEach(function(r) { const x = String(r[0] || ""); if (x.indexOf(MEDIAS_MARQUEUR) === 0) marqueurs++; else if (x.length > MEDIAS_SEUIL_ARCHIVE) grosRestants++; });
+  return { ok: ecarts.length === 0 && grosRestants === 0, ecarts: ecarts, marqueurs: marqueurs, grosRestants: grosRestants, onglets: dst.getSheets().length, nouveauId: etat.nouveau };
+}
+/** Fait pointer le site sur le nouveau classeur (confirmation « BASCULER » ; refuse si la vérification n'est pas bonne). */
+function appliquerBascule(params) {
+  assertAdmin(params.acteurEmail);
+  if (String(params.confirmation || "") !== "BASCULER") throw new Error("Confirmation requise : BASCULER");
+  const v = verifierBascule(params);
+  if (!v.ok) return { ok: false, erreur: "Vérification non conforme", verification: v };
+  PropertiesService.getScriptProperties().setProperty("SS_ID_PRINCIPAL", v.nouveauId);
+  FILIALE_REG_ = null;
+  try { CacheService.getScriptCache().removeAll(["x"]); } catch (e) {}
+  return { ok: true, nouveauId: v.nouveauId, ancienId: CONFIG.SPREADSHEET_ID };
 }
 
 /**
@@ -2259,10 +2545,12 @@ function getMedias(params) {
   let filtered = all;
   if (params && params.expId) filtered = filtered.filter(m => m.EXP_ID === params.expId);
   if (params && params.type)  filtered = filtered.filter(m => m.TYPE === params.type);
-  return filtered.map(m => ({
+  const res = filtered.map(m => ({
     id: m.ID, expId: m.EXP_ID, type: m.TYPE,
     dataUrl: m.DATA_URL, acteurEmail: m.ACTEUR_EMAIL, timestamp: m.TIMESTAMP,
   }));
+  if (params && params.expId) resoudreMediasArchives_(res);   // l'image réelle est dans le classeur d'archive
+  return res;
 }
 
 // ─── NON-CONFORMITÉS — REGISTRE, JUSTIFICATION, CONTRÔLE, ACTIONS CORRECTIVES ─────
