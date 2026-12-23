@@ -1514,6 +1514,11 @@ function cmdConflitsActifs_(nums, zones) {
     const sm = misSheet_();
     if (sm.getLastRow() > 1) sheetToObjects(sm, COL_MIS).forEach(function(m) { if (m.STATUT === "echec") exemptes[m.EXP_ID] = true; });
   } catch (e) { /* feuille missions absente : aucune exemption */ }
+  // Livraison partielle : le reliquat doit pouvoir être reprogrammé avec le même N° de commande
+  try {
+    const ss = getSheet("SUIVI_LIVRAISON_INTERNE");
+    if (ss && ss.getLastRow() > 1) sheetToObjects(ss, COL_SUIVI_FLOTTE).forEach(function(x) { if (String(x.ETAT || "") === "partiel") exemptes[x.EXP_ID] = true; });
+  } catch (e) { /* suivi absent : aucune exemption */ }
   return cmdConflits_(nums, zones, exps, cmds, exemptes);
 }
 
@@ -6552,6 +6557,10 @@ function updateSuiviLivraison(params) {
   const C = COL_SUIVI_FLOTTE;
   if (motifRetard !== undefined)       sh.getRange(row, C.MOTIF_RETARD).setValue(motifRetard);
   if (commentaire !== undefined)       sh.getRange(row, C.COMMENTAIRE).setValue(commentaire);
+  if (etat === "partiel" && params.acteurEmail) {   // déclaré à la main (responsable des chauffeurs) : on garde une trace
+    const avant = String(sh.getRange(row, C.ETAT).getValue() || "");
+    if (avant !== "partiel") addEvenement(expId, "LIVRAISON_PARTIELLE", params.acteurEmail, params.acteurNom || "", now(), "Livraison partielle — reste à livrer : " + (String(raisonNonLivre || "").trim() || "non précisé"));
+  }
   if (etat !== undefined)              sh.getRange(row, C.ETAT).setValue(etat);
   if (raisonNonLivre !== undefined)    sh.getRange(row, C.RAISON_NON_LIVRE).setValue(raisonNonLivre);
   if (problemeLivraison !== undefined) sh.getRange(row, C.PROBLEME_LIVRAISON).setValue(problemeLivraison);
@@ -7465,6 +7474,10 @@ function chauffeurJalon(params) {
       }
     }
 
+    // Livraison partielle déclarée par le chauffeur (une partie de la marchandise reste à livrer, même N° de commande)
+    const partielReste = act === "livre" && (params.livraisonPartielle === true || String(params.livraisonPartielle) === "true");
+    if (partielReste && !nonLivrees.length && String(params.motifPartiel || "").trim().length < 5) throw new Error("Indiquez ce qui reste à livrer (quantités, références…).");
+
     // Photos / signature sur Drive (hors verrou : la création du dossier prend elle-même un verrou)
     let nbPhotos = 0, sigId = "", nbBl = 0;
     if (act === "livre" || act === "echec") {
@@ -7509,7 +7522,7 @@ function chauffeurJalon(params) {
         set(COL_MIS.SIGNATURE_ID, sigId);
         set(COL_MIS.NB_PHOTOS, nbPhotos);
         set(COL_MIS.COMMENTAIRE, [horsZone ? "Hors zone : " + String(params.horsZoneMotif || "") : "", String(params.commentaire || "")].filter(Boolean).join(" — ").substring(0, 300));
-        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", nbBl ? "" : "SANS_BL", reserveTxt ? "RESERVE" : "", nonLivrees.length ? "PARTIEL" : ""].filter(Boolean).join(","));
+        set(COL_MIS.ALERTES, [horsZone ? "HORS_ZONE" : "", pointAConfirmer ? "POINT_A_CONFIRMER" : "", sigId ? "" : "SANS_SIGNATURE", nbBl ? "" : "SANS_BL", reserveTxt ? "RESERVE" : "", (nonLivrees.length || partielReste) ? "PARTIEL" : ""].filter(Boolean).join(","));
         if (reserveTxt) set(COL_MIS.RESERVES, reserveTxt);
       } else if (act === "echec") {
         set(COL_MIS.STATUT, "echec");
@@ -7537,9 +7550,15 @@ function chauffeurJalon(params) {
       alerteFlotte_("part_" + expId, "LIVRAISON_PARTIELLE", "Livraison partielle — " + (cmd0(e, cmds).NOM_CLIENT || ""),
         ch.NOM + " n'a pas livré : " + nonLivrees.join(", ") + ". Motif : " + String(params.motifPartiel || "").trim() + ". À reprogrammer par le commercial.", { chauffeurId: ch.ID, expId: expId, ttl: 21600 });
     }
+    if (partielReste && !nonLivrees.length) {
+      addEvenement(expId, "LIVRAISON_PARTIELLE", u.EMAIL, ch.NOM, tIso, "Livraison partielle — reste à livrer : " + String(params.motifPartiel || "").trim());
+      alerteFlotte_("part_" + expId, "LIVRAISON_PARTIELLE", "Livraison partielle — " + (cmd0(e, cmds).NOM_CLIENT || ""),
+        ch.NOM + " a livré une partie seulement. Reste à livrer : " + String(params.motifPartiel || "").trim() + ". Le commercial peut reprogrammer le reliquat avec le même N° de commande.", { chauffeurId: ch.ID, expId: expId, ttl: 21600 });
+    }
     try {
       if (act === "recupere") updateSuiviLivraison({ expId: expId, etat: "recupere" });
-      if (act === "livre") updateSuiviLivraison({ expId: expId, etat: nonLivrees.length ? "partiel" : "livre", dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
+      if (act === "livre" && (nonLivrees.length || partielReste)) updateSuiviLivraison({ expId: expId, etat: "partiel", raisonNonLivre: (nonLivrees.length ? "Non livrées : " + nonLivrees.join(", ") + " — " : "Reste à livrer : ") + String(params.motifPartiel || "").trim(), dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
+      else if (act === "livre") updateSuiviLivraison({ expId: expId, etat: "livre", dateReelle: Utilities.formatDate(new Date(tAct), "Africa/Dakar", "yyyy-MM-dd") });
       if (act === "echec") updateSuiviLivraison({ expId: expId, etat: "non_livre", raisonNonLivre: String(params.motif).trim() });
     } catch (err) { console.error("suivi flotte : " + err.message); }
     if (act === "recupere") { try { lienSuiviCreer_(expId, ch.ID); } catch (err) { console.error("lien suivi : " + err.message); } }

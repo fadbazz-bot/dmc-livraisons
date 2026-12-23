@@ -433,6 +433,25 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   console.log("✓ nettoyage des anciennes livraisons internes et étiquetage du responsable : OK");
 }
 
+// 8b. Livraison partielle : le reliquat peut être reprogrammé avec le même N° de commande
+{
+  ctx.__tables = {
+    EXPEDITIONS: [
+      { ID: "P1", CMD_ID: "C", ZONE: "M1", STATUT: "sortie", NUM_CMD_NAV_LOCAL: "CV-MC9" },
+      { ID: "P2", CMD_ID: "C", ZONE: "M1", STATUT: "sortie", NUM_CMD_NAV_LOCAL: "CV-MC8" },
+    ],
+    SUIVI_LIVRAISON_INTERNE: [{ EXP_ID: "P1", ETAT: "partiel" }, { EXP_ID: "P2", ETAT: "livre" }],
+    COMMANDES: [{ ID: "C", NUM_CMD_NAV: "CV-MC1", NOM_CLIENT: "X" }],
+    MISSIONS: [],
+  };
+  run(`getSheet = function(nom) { return { nom: nom, getLastRow: function() { return 5; } }; };
+       sheetToObjects = function(sh) { return __tables[sh.nom] || []; };
+       misSheet_ = function() { return { nom: "MISSIONS", getLastRow: function() { return 1; } }; };`);
+  assert.equal(J(run(`cmdConflitsActifs_(["CV-MC9"], ["M1"])`)).length, 0, "livraison partielle : le reliquat n'est pas bloqué");
+  assert.equal(J(run(`cmdConflitsActifs_(["CV-MC8"], ["M1"])`)).length, 1, "livraison complète : toujours bloquée");
+  console.log("✓ livraison partielle : reprogrammation avec le même N° de commande : OK");
+}
+
 // 9. Archives des photos : écriture rapide en archive, résolution à la lecture, migration vérifiée
 {
   const faux = (entete) => { const lignes = [entete]; return { lignes,

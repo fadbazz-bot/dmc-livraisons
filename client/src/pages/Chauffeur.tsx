@@ -738,6 +738,7 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
   const plusieurs = commandes.length > 1;
   const [livrees, setLivrees] = useState<Set<string>>(() => new Set(commandes));
   const [motifPartiel, setMotifPartiel] = useState("");
+  const [resteALivrer, setResteALivrer] = useState(false);   // livraison partielle : une partie de la marchandise reste à livrer
   const partiel = plusieurs && livrees.size < commandes.length;
 
   // Dès l'ouverture : sommes-nous bien chez le client ?
@@ -754,6 +755,7 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
   async function valider() {
     if (plusieurs && livrees.size === 0) { toast.error("Cochez au moins une commande livrée (sinon utilisez « Livraison impossible »)."); return; }
     if (partiel && motifPartiel.trim().length < 5) { toast.error("Expliquez pourquoi certaines commandes n'ont pas été livrées."); return; }
+    if (resteALivrer && !partiel && motifPartiel.trim().length < 5) { toast.error("Indiquez ce qui reste à livrer (quantités, références…)."); return; }
     if (photos.length < photosMin) { toast.error(`Prenez au moins ${photosMin} photo de la marchandise déchargée.`); return; }
     if (blObligatoire && photosBl.length < 1) { toast.error("Photographiez le bon de livraison signé par le client."); return; }
     if (horsZone && horsZoneMotif.trim().length < 5) { toast.error("Vous êtes loin de l'adresse du client : expliquez pourquoi."); return; }
@@ -761,7 +763,9 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
     if (avecReserve && photosReserve.length < 1) { toast.error("Prenez une photo de la réserve (colis abîmé, manque…)."); return; }
     setEnvoi(true);
     const ok = await onValider({
-      ...(plusieurs ? { commandesLivrees: Array.from(livrees), motifPartiel: partiel ? motifPartiel.trim() : undefined } : {}),
+      ...(plusieurs ? { commandesLivrees: Array.from(livrees) } : {}),
+      ...(partiel || resteALivrer ? { motifPartiel: motifPartiel.trim() } : {}),
+      ...(resteALivrer ? { livraisonPartielle: true } : {}),
       photos, photosBl, signature: signature ?? undefined, signataire: signataire.trim(), commentaire: commentaire.trim(), horsZoneMotif: horsZoneMotif.trim() || undefined,
       ...(avecReserve ? { reserve: { type: typeReserve, description: descReserve.trim() }, photosReserve } : {}),
     });
@@ -809,6 +813,23 @@ function ModaleLivraison({ m, photosMin, photosMax, blObligatoire, onClose, onVa
             )}
           </div>
         )}
+        <div className="rounded-ctl border border-amber-300 bg-amber-50/50 p-3">
+          <label className="flex items-center gap-2 text-sm font-medium text-slate-900">
+            <input type="checkbox" checked={resteALivrer} onChange={(e) => setResteALivrer(e.target.checked)} className="h-4 w-4" />
+            Livraison partielle : une partie reste à livrer
+          </label>
+          {resteALivrer && !partiel && (
+            <>
+              <input
+                className="input mt-2 w-full"
+                value={motifPartiel}
+                onChange={(e) => setMotifPartiel(e.target.value)}
+                placeholder="Ce qui reste à livrer (quantités, références…) — obligatoire"
+              />
+              <p className="mt-1 text-xs text-slate-600">Le reste pourra être reprogrammé avec le même N° de commande.</p>
+            </>
+          )}
+        </div>
         <MultiPhotoCapture
           label="Photos de la marchandise déchargée"
           hint="Marchandise posée au sol, chez le client. Prenez du recul pour tout montrer."

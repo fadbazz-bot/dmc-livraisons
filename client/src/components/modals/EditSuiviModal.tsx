@@ -218,14 +218,14 @@ export function EditSuiviModal({ livraison, open, onClose }: Props) {
         {(etat === "non_livre" || etat === "partiel") && (
           <div>
             <label htmlFor="raison" className="label">
-              Raison si non livré / partiel <span className="text-red-500">*</span>
+              {etat === "partiel" ? "Ce qui reste à livrer" : "Raison de la non-livraison"} <span className="text-red-500">*</span>
             </label>
             <input
               id="raison"
               type="text"
               value={raisonNonLivre}
               onChange={(e) => setRaisonNonLivre(e.target.value)}
-              placeholder="Client absent, retour atelier, etc."
+              placeholder={etat === "partiel" ? "Ex. : 20 tubes sur 50 livrés, reste 30 à reprogrammer" : "Client absent, retour atelier, etc."}
               className="input"
             />
           </div>
