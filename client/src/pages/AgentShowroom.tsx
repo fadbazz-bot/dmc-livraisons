@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { siteDeZone } from "@/lib/portee";
+import { siteDeZone, siteAutorise, sitesDe } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { DoorOpen, LogOut, RefreshCw, ShieldCheck } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -58,7 +58,7 @@ export default function AgentShowroomPage() {
   });
 
   const mine = exps.filter(
-    (e) => zoneEstShowroom(e.zone) && (!user?.site || zoneToSite(e.zone) === user.site),
+    (e) => zoneEstShowroom(e.zone) && siteAutorise(user?.site, zoneToSite(e.zone)),
   );
   const aEntrer = mine.filter((e) => e.statut === "en_attente");
   const aSortir = mine.filter((e) => e.statut === "en_chargement" || e.statut === "pret_sortie");
@@ -71,7 +71,7 @@ export default function AgentShowroomPage() {
     ],
     "entrer",
   );
-  const afficherSite = !user?.site;
+  const afficherSite = sitesDe(user?.site).length !== 1;
   const entrerFiltres = useMemo(
     () => appliquer(aEntrer, fEntrer).filter((e) => fEntrer.extra !== "attente" || minutesDepuis(e.t0) > 30),
     // eslint-disable-next-line react-hooks/exhaustive-deps

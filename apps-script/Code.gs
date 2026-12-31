@@ -1813,17 +1813,17 @@ function getExpeditions(params) {
     });
     if (acteur) {
       if ((acteur.ROLE === "controleur" || acteur.ROLE === "coordinateur") && acteur.SITE) {
-        exps = exps.filter(function(e) { return zoneToSite(e.ZONE) === acteur.SITE; });
+        exps = exps.filter(function(e) { return siteAutorise_(acteur, zoneToSite(e.ZONE)); });
       } else if (acteur.ROLE === "chef_poste") {
         // Poste de garde : son site ET jamais le showroom (porte à part, gérée par l'agent showroom)
         exps = exps.filter(function(e) {
-          return (!acteur.SITE || zoneToSite(e.ZONE) === acteur.SITE) && !zoneEstShowroom(e.ZONE);
+          return siteAutorise_(acteur, zoneToSite(e.ZONE)) && !zoneEstShowroom(e.ZONE);
         });
       } else if (acteur.ROLE === "agent_showroom" && acteur.SITE) {
         // Agent showroom : cloisonné à son site ET uniquement aux commandes Showroom
         // (jamais Parc Acier / Dépôt Quincaillerie, qui restent au poste de garde).
         exps = exps.filter(function(e) {
-          return zoneToSite(e.ZONE) === acteur.SITE && zoneEstShowroom(e.ZONE);
+          return siteAutorise_(acteur, zoneToSite(e.ZONE)) && zoneEstShowroom(e.ZONE);
         });
       } else if (acteur.ROLE === "responsable") {
         // Responsable → sa zone. Match tolérant : l'utilisateur peut avoir
@@ -1844,10 +1844,10 @@ function getExpeditions(params) {
             // Aucun match sur la zone → probable erreur de config UTILISATEURS.
             // On garde tout le site pour ne rien cacher — mieux voir un peu
             // trop que rien du tout, l'admin corrigera la ZONE dans Sheets.
-            exps = exps.filter(function(e) { return zoneToSite(e.ZONE) === acteur.SITE; });
+            exps = exps.filter(function(e) { return siteAutorise_(acteur, zoneToSite(e.ZONE)); });
           }
         } else if (acteur.SITE) {
-          exps = exps.filter(function(e) { return zoneToSite(e.ZONE) === acteur.SITE; });
+          exps = exps.filter(function(e) { return siteAutorise_(acteur, zoneToSite(e.ZONE)); });
         }
       }
       // admin, commercial, chef_flotte : pas de filtre serveur (voient tout)
@@ -2166,7 +2166,7 @@ function jalonEntreeShowroom(params) {
     return u.EMAIL && u.EMAIL.toLowerCase() === String(acteurEmail).toLowerCase() && u.ACTIF;
   });
   if (acteur && acteur.ROLE === "agent_showroom" && acteur.SITE
-      && zoneToSite(exp.ZONE) !== acteur.SITE) {
+      && !siteAutorise_(acteur, zoneToSite(exp.ZONE))) {
     throw new Error("Cette commande Showroom concerne l'autre site — vous ne pouvez pas l'autoriser.");
   }
 
@@ -2670,7 +2670,7 @@ function ncResponsables_(exp, site, zone) {
   const users = sheetToObjects(getSheet("UTILISATEURS"), COL_USR);
   return users.filter(function(u) {
     if (!u.ACTIF || u.ROLE !== "responsable" || !u.EMAIL) return false;
-    if (u.SITE && site && u.SITE !== site) return false;
+    if (u.SITE && site && !siteAutorise_(u, site)) return false;
     if (u.ZONE && cat !== "autre" && ncCategorieZone_(u.ZONE) !== cat) return false;
     return true;
   }).map(function(u) { return u.EMAIL; }).join(",");
@@ -2757,6 +2757,13 @@ function ncNotifierOuverture_(type, id, numCmd, client, site, zone, resp, detail
 // ─── Visibilité & sérialisation ───────────────────────────────────────────────
 
 /** Liste « Dakar, Diamniadio » / « Parc Acier + Dépôt » → éléments nettoyés (un responsable peut couvrir plusieurs sites/magasins). */
+/** Sites d'un compte : la colonne SITE peut en contenir plusieurs (« Diamniadio, Thiès ») pour une vue sur plusieurs sites. */
+function sitesCompte_(u) { return ncListe_(u && u.SITE).map(function(x) { return x.toLowerCase(); }); }
+/** Vrai si le compte n'est pas limité à des sites, ou si le site demandé fait partie des siens. */
+function siteAutorise_(u, site) {
+  const l = sitesCompte_(u);
+  return !l.length || l.indexOf(String(site || "").trim().toLowerCase()) !== -1;
+}
 function ncListe_(v) {
   return String(v || "").split(/[,;\/+&]|\s+et\s+/i).map(function(s) { return s.trim(); }).filter(Boolean);
 }
@@ -3260,7 +3267,7 @@ function creerNonConformite(params) {
   if (["coordinateur", "controleur", "admin"].indexOf(u.ROLE) === -1) throw new Error("Réservé au coordinateur");
   const detail = String(params.detail || "").trim();
   if (detail.length < 5) throw new Error("Décris le constat");
-  const site = String(params.site || u.SITE || "").trim();
+  const site = String(params.site || (sitesCompte_(u).length === 1 ? u.SITE : "") || "").trim();
   if (!site) throw new Error("Site requis");
   let exp = null;
   if (params.expId) {
@@ -3425,7 +3432,7 @@ function ncSyncDecisionHistorique_(expId, decision, email, commentaire) {
 function coordUser_(email, exp) {
   const u = ncUser_(email);
   if (["coordinateur", "admin"].indexOf(u.ROLE) === -1) throw new Error("Réservé au coordinateur");
-  if (exp && u.ROLE === "coordinateur" && u.SITE && zoneToSite(exp.ZONE) !== u.SITE) {
+  if (exp && u.ROLE === "coordinateur" && u.SITE && !siteAutorise_(u, zoneToSite(exp.ZONE))) {
     throw new Error("Cette expédition concerne l'autre site");
   }
   return u;
@@ -4898,7 +4905,7 @@ function jalonSortieShowroom(params) {
     return u.EMAIL && u.EMAIL.toLowerCase() === String(acteurEmail).toLowerCase() && u.ACTIF;
   });
   if (acteur && acteur.ROLE === "agent_showroom" && acteur.SITE
-      && zoneToSite(exp.ZONE) !== acteur.SITE) {
+      && !siteAutorise_(acteur, zoneToSite(exp.ZONE))) {
     throw new Error("Cette commande Showroom concerne l'autre site — vous ne pouvez pas valider sa sortie.");
   }
 
@@ -5454,12 +5461,10 @@ function sendChatMessage(payload) {
   try {
     const url = webhookChat_();
     if (!url) { noterEchecChat_("aucun lien de groupe (webhook) défini pour cette filiale"); return; }
-    const rep = UrlFetchApp.fetch(url, {
-      method: "post",
-      contentType: "application/json",
-      payload: JSON.stringify(payload),
-      muteHttpExceptions: true,
-    });
+    const opts = { method: "post", contentType: "application/json", payload: JSON.stringify(payload), muteHttpExceptions: true };
+    let rep = UrlFetchApp.fetch(url, opts);
+    // Google Chat limite chaque groupe à environ 1 message par seconde : en cas de refus « quota » (429), on réessaie après une courte pause
+    for (let essai = 0; essai < 2 && rep.getResponseCode() === 429; essai++) { Utilities.sleep(1500 * (essai + 1)); rep = UrlFetchApp.fetch(url, opts); }
     const code = rep.getResponseCode();
     if (code >= 300) noterEchecChat_("HTTP " + code + " : " + String(rep.getContentText()).replace(/key=[^&\s"]+|token=[^&\s"]+/g, "").slice(0, 200));
   } catch(e) {

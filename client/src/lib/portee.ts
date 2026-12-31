@@ -37,13 +37,23 @@ export interface Portee {
   zoneFixe: MagasinZone | null;
 }
 
+/** Sites d'un compte : « Diamniadio, Thiès » donne deux sites (vue sur plusieurs sites) ; vide = tous les sites. */
+export function sitesDe(site?: string | null): string[] {
+  return String(site || "").split(/[,;/+&]|\s+et\s+/i).map((x) => x.trim()).filter(Boolean);
+}
+/** Vrai si le compte n'est limité à aucun site, ou si ce site fait partie des siens. */
+export function siteAutorise(siteCompte: string | null | undefined, site: string): boolean {
+  const l = sitesDe(siteCompte).map((x) => x.toLowerCase());
+  return !l.length || l.includes(String(site || "").trim().toLowerCase());
+}
+
 export function porteeDe(user: { role?: string; site?: string; zone?: string } | null | undefined): Portee {
   if (!user) return { siteFixe: null, zoneFixe: null };
-  if (user.role === "coordinateur") return { siteFixe: user.site || null, zoneFixe: null };
+  if (user.role === "coordinateur") return { siteFixe: sitesDe(user.site).length === 1 ? sitesDe(user.site)[0] : null, zoneFixe: null };
   if (user.role === "responsable") {
     const cat = categorieZone(user.zone);
     const zoneFixe = ZONES_MAGASIN.find((z) => categorieZone(z) === cat) ?? null;
-    return { siteFixe: user.site || null, zoneFixe: cat === "autre" ? null : zoneFixe };
+    return { siteFixe: sitesDe(user.site).length === 1 ? sitesDe(user.site)[0] : null, zoneFixe: cat === "autre" ? null : zoneFixe };
   }
   return { siteFixe: null, zoneFixe: null };
 }

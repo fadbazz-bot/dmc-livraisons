@@ -14,7 +14,7 @@ import { useToast } from "@/components/Toast";
 import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { correspond, nomsProches } from "@/lib/similarite";
-import { siteDeZone } from "@/lib/portee";
+import { siteDeZone, siteAutorise, sitesDe } from "@/lib/portee";
 
 /**
  * Coordination — le coordinateur aide les agents terrain et corrige leurs erreurs,
@@ -67,7 +67,7 @@ export default function CoordinationPage() {
   const nAJustifier = ncListe.filter((n) => n.statut === "ouverte" || n.statut === "contestee").length;
   const nADecider = ncListe.filter((n) => n.statut === "expliquee").length;
   const mySite = user?.site || "";
-  const dansSite = (e: Expedition) => !mySite || siteDeZone(e.zone) === mySite;
+  const dansSite = (e: Expedition) => siteAutorise(mySite, siteDeZone(e.zone));
 
   const recentes = useMemo(() => {
     const limite = Date.now() - FENETRE_H * 3600_000;

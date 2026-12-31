@@ -15,7 +15,7 @@ import { formatRelative } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { UrgentBadge } from "@/components/UrgentBadge";
 import { useVues } from "@/lib/vues";
-import { siteDeZone } from "@/lib/portee";
+import { siteDeZone, siteAutorise, sitesDe } from "@/lib/portee";
 import { ConfirmerClientModal } from "@/components/modals/ConfirmerClientModal";
 import { BarreOutilsTerrain, pastillesStandard } from "@/components/BarreOutilsTerrain";
 import { appliquer, compter, minutesDepuis, FILTRES_VIDES, PHOTOS_MIN, type FiltresTerrain } from "@/lib/listeTerrain";
@@ -52,7 +52,7 @@ export default function PosteGardePage() {
   // Double filtrage : le serveur le fait déjà, mais le cache local peut contenir d'anciennes données.
   const { aEntrer, aSortir } = useMemo(() => {
     const miens = exps.filter(
-      (e) => !String(e.zone || "").toLowerCase().includes("showroom") && (!mySite || siteDeZone(e.zone) === mySite),
+      (e) => !String(e.zone || "").toLowerCase().includes("showroom") && siteAutorise(mySite, siteDeZone(e.zone)),
     );
     const aEntrer = miens.filter((e) => e.statut === "en_attente");
     const aSortir = miens.filter(
@@ -71,7 +71,7 @@ export default function PosteGardePage() {
     "clients",
   );
 
-  const afficherSite = !mySite;
+  const afficherSite = sitesDe(mySite).length !== 1;
   const magasinsGarde = ["parc", "depot", "sav"];
   const clientsFiltres = useMemo(
     () => appliquer(aEntrer, fClients).filter((e) => fClients.extra !== "anciens" || minutesDepuis(e.t0) > 60),

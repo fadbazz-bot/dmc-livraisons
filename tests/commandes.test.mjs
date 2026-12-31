@@ -452,6 +452,15 @@ console.log("✓ commandes multiples et anti-doublon : OK");
   console.log("✓ livraison partielle : reprogrammation avec le même N° de commande : OK");
 }
 
+// 8c. Comptes sur plusieurs sites
+{
+  assert.equal(run(`siteAutorise_({ SITE: "Dakar, Diamniadio" }, "Diamniadio")`), true);
+  assert.equal(run(`siteAutorise_({ SITE: "Dakar, Diamniadio" }, "Bassam")`), false);
+  assert.equal(run(`siteAutorise_({ SITE: "Dakar" }, "Diamniadio")`), false);
+  assert.equal(run(`siteAutorise_({ SITE: "" }, "Bassam")`), true, "sans site : tous les sites");
+  console.log("✓ comptes sur plusieurs sites : OK");
+}
+
 // 9. Archives des photos : écriture rapide en archive, résolution à la lecture, migration vérifiée
 {
   const faux = (entete) => { const lignes = [entete]; return { lignes,

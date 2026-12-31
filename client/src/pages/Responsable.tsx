@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { siteDeZone } from "@/lib/portee";
+import { siteDeZone, siteAutorise, sitesDe } from "@/lib/portee";
 import { useQuery } from "@tanstack/react-query";
 import { Wrench, RefreshCw, KeyRound, Camera, CheckCircle2, AlertTriangle } from "lucide-react";
 import { api } from "@/api/appsScript";
@@ -71,7 +71,7 @@ export default function ResponsablePage() {
 
   // Filtre commun : ma catégorie de magasin et mon site
   const dansMonPerimetre = (e: Expedition) =>
-    (!myCategorie || zoneCategorie(e.zone) === myCategorie) && (!user?.site || zoneToSite(e.zone) === user.site);
+    (!myCategorie || zoneCategorie(e.zone) === myCategorie) && siteAutorise(user?.site, zoneToSite(e.zone));
 
   // Camions sur site, en attente que le client présente son code
   const aTraiter = useMemo(
@@ -100,7 +100,7 @@ export default function ResponsablePage() {
   );
 
   // Filtres : le site et le magasin ne sont proposés que si le compte n'y est pas déjà limité
-  const afficherSite = !user?.site;
+  const afficherSite = sitesDe(user?.site).length !== 1;
   const magasinsPropose = myCategorie ? [] : ["parc", "depot", "showroom", "sav"];
   const codeFiltres = useMemo(
     () => appliquer(aTraiter, fCode, "entree").filter((e) => fCode.extra !== "attente" || minutesDepuis(e.tEntreeSite) > 30),

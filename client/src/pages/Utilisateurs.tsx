@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { SITES } from "@/lib/portee";
+import { SITES, sitesDe } from "@/lib/portee";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Users,
@@ -542,7 +542,26 @@ function UserFormModal({
         {(role === "responsable" || role === "chef_poste" || role === "agent_showroom" || role === "coordinateur" || role === "chauffeur") && (
           <div className="grid sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="site" className="label">Site</label>
+              <label htmlFor="site" className="label">{role === "responsable" || role === "coordinateur" ? "Sites" : "Site"}</label>
+              {role === "responsable" || role === "coordinateur" ? (
+                <div id="site" className="flex flex-wrap gap-3 rounded-ctl border border-slate-300 px-3 py-2">
+                  {SITES.map((s) => (
+                    <label key={s} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={sitesDe(site).includes(s)}
+                        onChange={(e) => {
+                          const l = new Set(sitesDe(site));
+                          if (e.target.checked) l.add(s); else l.delete(s);
+                          setSite(SITES.filter((x) => l.has(x)).join(", "));
+                        }}
+                      />
+                      {s}
+                    </label>
+                  ))}
+                  <span className="basis-full text-xs text-slate-500">Plusieurs sites cochés = vue sur ces sites ; aucun coché = tous les sites.</span>
+                </div>
+              ) : (
               <select
                 id="site"
                 value={site}
@@ -554,6 +573,7 @@ function UserFormModal({
                   <option key={s} value={s}>{s}</option>
                 ))}
               </select>
+              )}
             </div>
             {role === "responsable" && (
               <div>
