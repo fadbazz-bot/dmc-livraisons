@@ -332,6 +332,7 @@ function handleRequest(e) {
       "nettoyageInternesEtat":  () => nettoyageInternesEtat(params),
       "diagnosticTagsChat":     () => diagnosticTagsChat(params),
       "migrerMedias":           () => migrerMedias(params),
+      "diagnosticSante":        () => diagnosticSante(params),
       "testEcritureClasseur":   () => testEcritureClasseur(params),
       "basculerClasseur":       () => basculerClasseur(params),
       "verifierBascule":        () => verifierBascule(params),
@@ -2499,6 +2500,26 @@ function copierMediasVersNouveau_(src, dst, etat, props, debut, budget) {
     props.setProperty("BASCULE_ETAT", JSON.stringify(etat));
   }
   return etat.medias > total;
+}
+/** Lecture seule : activité du jour par heure, dernières tentatives échouées, état des archives photos et des tâches planifiées. */
+function diagnosticSante(params) {
+  assertAdmin(params.acteurEmail);
+  const jour = String(params.jour || dakarJour_(Date.now()));
+  const evts = sheetToObjects(getSheet("EVENEMENTS"), COL_EVT);
+  const parHeure = {}, echecs = [];
+  evts.forEach(function(x) {
+    const ms = friseMs_(x.TIMESTAMP);
+    if (ms === null || dakarJour_(ms) !== jour) return;
+    const h = new Date(ms).toISOString().slice(11, 13);
+    parHeure[h] = (parHeure[h] || 0) + 1;
+    if (x.JALON === "TENTATIVE_ECHOUEE" || x.JALON === "ERREUR_DRIVE") echecs.push({ at: new Date(ms).toISOString(), jalon: x.JALON, exp: x.EXP_ID, qui: x.ACTEUR_EMAIL, message: String(x.COMMENTAIRE || "").slice(0, 220) });
+  });
+  const archives = archivesMedias_().map(function(a) {
+    try { return { id: a.id || a, lignes: SpreadsheetApp.openById(a.id || a).getSheets()[0].getLastRow() }; } catch (e) { return { id: a.id || a, erreur: String(e.message).slice(0, 80) }; }
+  });
+  const declencheurs = ScriptApp.getProjectTriggers().map(function(t) { return t.getHandlerFunction() + " (" + t.getEventType() + ")"; });
+  return { ok: true, jour: jour, classeur: ssId_(), evenementsParHeure: parHeure, echecs: echecs.slice(-40), archives: archives, declencheurs: declencheurs,
+    dernierEchecChat: PropertiesService.getScriptProperties().getProperty("CHAT_DERNIER_ECHEC") || "" };
 }
 /** Ajoute une ligne au journal pour prouver que le classeur accepte les écritures, puis la relit. */
 function testEcritureClasseur(params) {
